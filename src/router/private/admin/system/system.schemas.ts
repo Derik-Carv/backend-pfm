@@ -1,5 +1,42 @@
 import { z } from "zod";
 
+export const resourceAlertLevelSchema = z.enum(["ok", "warning", "critical"]);
+
+export const resourceAlertSchema = z.object({
+    resource: z.enum(["host_ram", "container_ram", "swap", "storage"]),
+    level: z.enum(["warning", "critical"]),
+    title: z.string(),
+    message: z.string(),
+    currentPercent: z.number(),
+});
+
+export const systemMemoryTelemetrySchema = z.object({
+    hostUsedMb: z.number(),
+    hostTotalMb: z.number(),
+    hostAvailableMb: z.number(),
+    hostPercent: z.number(),
+    hostLevel: resourceAlertLevelSchema,
+    containerUsedMb: z.number(),
+    containerLimitMb: z.number().nullable(),
+    containerPercent: z.number().nullable(),
+    containerLevel: resourceAlertLevelSchema,
+    swapUsedMb: z.number(),
+    swapTotalMb: z.number(),
+    swapPercent: z.number().nullable(),
+    swapLevel: resourceAlertLevelSchema,
+    level: resourceAlertLevelSchema,
+});
+
+export const systemStorageTelemetrySchema = z.object({
+    usedGb: z.number(),
+    totalGb: z.number(),
+    availableGb: z.number(),
+    usedPercent: z.number(),
+    archivesMb: z.number(),
+    databaseMb: z.number(),
+    level: resourceAlertLevelSchema,
+});
+
 export const adminSystemMetricsResponseSchema = z.object({
     message: z.string(),
     data: z.object({
@@ -9,6 +46,9 @@ export const adminSystemMetricsResponseSchema = z.object({
             databaseConnection: z.boolean(),
             memoryUsageMb: z.number(),
             environment: z.string(),
+            memory: systemMemoryTelemetrySchema,
+            storage: systemStorageTelemetrySchema,
+            alerts: z.array(resourceAlertSchema),
         }),
         stats: z.object({
             totalCompanies: z.number(),

@@ -5,6 +5,11 @@ permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
 ## [0.15.0] - 2026-11-28
 
+- **Monitoramento alarmante de infraestrutura na VPS (`GET /admin/system/metrics`, `src/lib/infraMetrics.ts`, `src/router/private/admin/system/`):**
+  - Adicionada telemetria real de RAM do host (`/proc/meminfo`: `hostUsedMb`, `hostTotalMb`, `hostAvailableMb`, `hostPercent`), consumo e limite OOM do container via cgroup v1/v2 (`containerUsedMb`, `containerLimitMb`, `containerPercent`) e uso de `swap` (`swapUsedMb`, `swapTotalMb`, `swapPercent`).
+  - Adicionada telemetria de armazenamento (`fs.statfs` em `archives/`): `usedGb`, `totalGb`, `availableGb`, `usedPercent`, tamanho do diretório `archives/` (`archivesMb`) e tamanho do banco PostgreSQL (`pg_database_size` em `databaseMb`).
+  - Adicionado array `alerts` com severidade `warning` (`>= 70%` RAM/disco, `>= 55%` swap) e `critical` (`>= 85%` RAM/disco, `>= 80%` swap); alertas `critical` elevam `systemHealth.status` para `"degraded"` e registram warning estruturado no controller.
+  - Preservados todos os campos existentes (`status`, `uptimeSeconds`, `databaseConnection`, `memoryUsageMb`, `environment`).
 - **Espaço Pessoal (CPF) in-app para usuários CNPJ, contrato HTTP 200 em listas vazias e hardening multi-tenant:**
   - **`POST /companies/personal` (`companies.route.ts`, `companies.controller.ts`, `companies.usecase.ts`):** permite que usuários autenticados de empresas CNPJ (exceto `administrator` SaaS) criem um espaço financeiro pessoal (CPF) isolado, com rate limiting `sensitive` e registro de auditoria LGPD (`company.personal.created`).
   - **Isolamento de contexto pessoal e correção de escalada (`auth.middleware.ts`, `companies.controller.ts`):** `request.user.role` é elevado a `company_admin` exclusivamente dentro do espaço pessoal do próprio CPF, mantendo `GET /companies/me` sempre avaliado pela role base do usuário no banco para impedir enumeração de filiais da matriz empregadora.

@@ -11,6 +11,15 @@ export async function getSystemMetricsController(
 ) {
     try {
         const data = await usecaseGetSystemMetrics();
+        const criticalAlerts = data.systemHealth.alerts.filter(
+            (alert) => alert.level === "critical",
+        );
+        if (criticalAlerts.length > 0) {
+            request.log.warn(
+                { alerts: criticalAlerts },
+                "Critical infrastructure resource alert detected",
+            );
+        }
         return reply.status(200).send({
             message: "System metrics retrieved successfully",
             data,

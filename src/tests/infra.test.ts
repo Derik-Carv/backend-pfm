@@ -2,6 +2,15 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createAxiomLoggerStream, mapPinoLevel, resolveSafeAxiomUrl } from "@/config/logger";
+import {
+    buildInfraAlerts,
+    collectInfraTelemetry,
+    evaluateThreshold,
+    parseCgroupMemoryLimit,
+    parseProcMeminfo,
+    type MemoryTelemetry,
+    type StorageTelemetry,
+} from "@/lib/infraMetrics";
 import { resolvePdfWorkerSrc } from "@/router/private/NF/create/createNf.pdf";
 
 describe("Production Axiom Pino Stream", () => {
@@ -221,5 +230,87 @@ describe("PDF Worker Resolution", () => {
         const workerPath = fileURLToPath(workerSrc);
         expect(workerPath.endsWith(".mjs")).toBe(true);
         expect(existsSync(workerPath)).toBe(true);
+    });
+});
+
+describe("Infrastructure RAM & Storage Telemetry", () => {
+    it("evaluates ok/warning/critical thresholds accurately", () => {
+        expect(evaluateThreshold(null, 70, 85)).toBe("ok");
+        expect(evaluateThreshold(69.9, 70, 85)).toBe("ok");
+        expect(evaluateThreshold(70, 70, 85)).toBe("warning");
+        expect(evaluateThreshold(84.9, 70, 85)).toBe("warning");
+        expect(evaluateThreshold(85, 70, 85)).toBe("critical");
+    });
+
+    it("parses /proc/meminfo for host RAM and swap", () => {
+        const parsed = parseProcMeminfo(
+            [
+                "MemTotal:         979404 kB",
+                "MemFree:           77748 kB",
+                "MemAvailable:     457516 kB",
+                "SwapTotal:       1572856 kB",
+                "SwapFree:        1339200 kB",
+            ].join("\n"),
+        );
+
+        expect(parsed).toEqual({
+            memTotalKb: 979404,
+            memAvailableKb: 457516,
+            swapTotalKb: 1572856,
+            swapFreeKb: 1339200,
+        });
+        expect(parseProcMeminfo("invalid")).toBeNull();
+    });
+
+    it("parses cgroup limits and ignores max or sentinel values", () => {
+        const hostBytes = 1024 * 1024 * 1024; // 1 GB
+        expect(parseCgroupMemoryLimit("max\n", hostBytes)).toBeNull();
+        expect(parseCgroupMemoryLimit("9223372036854771712\n", hostBytes)).toBeNull();
+        expect(parseCgroupMemoryLimit("402653184\n", hostBytes)).toBe(402653184);
+    });
+
+    it("emits alarming alerts for warning and critical resource levels", () => {
+        const memory: MemoryTelemetry = {
+            hostUsedMb: 860,
+            hostTotalMb: 956,
+            hostAvailableMb: 96,
+            hostPercent: 90,
+            hostLevel: "critical",
+            containerUsedMb: 300,
+            containerLimitMb: 384,
+            containerPercent: 78.1,
+            containerLevel: "warning",
+            swapUsedMb: 400,
+            swapTotalMb: 1536,
+            swapPercent: 26,
+            swapLevel: "ok",
+            level: "critical",
+        };
+        const storage: StorageTelemetry = {
+            usedGb: 39.5,
+            totalGb: 45,
+            availableGb: 5.5,
+            usedPercent: 87.8,
+            archivesMb: 210.5,
+            databaseMb: 45.2,
+            level: "critical",
+        };
+
+        const alerts = buildInfraAlerts(memory, storage);
+        expect(alerts.map((a) => `${a.resource}:${a.level}`)).toEqual([
+            "host_ram:critical",
+            "container_ram:warning",
+            "storage:critical",
+        ]);
+    });
+
+    it("collects live host memory and disk telemetry without errors", async () => {
+        const telemetry = await collectInfraTelemetry(12 * 1024 * 1024);
+        expect(telemetry.memory.hostTotalMb).toBeGreaterThan(0);
+        expect(telemetry.memory.hostPercent).toBeGreaterThanOrEqual(0);
+        expect(telemetry.memory.containerUsedMb).toBeGreaterThan(0);
+        expect(telemetry.storage.totalGb).toBeGreaterThan(0);
+        expect(telemetry.storage.databaseMb).toBe(12);
+        expect(Array.isArray(telemetry.alerts)).toBe(true);
     });
 });

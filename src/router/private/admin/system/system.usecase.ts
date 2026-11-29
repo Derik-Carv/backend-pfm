@@ -8,11 +8,24 @@ import {
     userCompanies,
 } from "@/database/schema/schema";
 import { count, eq, isNull, sql } from "drizzle-orm";
+import { collectInfraTelemetry } from "@/lib/infraMetrics";
 import { maskCpf } from "@/lib/lgpd/legal.constants";
 import { maskTenantDocument } from "@/utils/checkCnpj";
 
+function extractDatabaseSizeBytes(result: unknown): number {
+    const rows = Array.isArray(result)
+        ? result
+        : result && typeof result === "object" && "rows" in result && Array.isArray(result.rows)
+          ? result.rows
+          : [];
+    const firstRow = rows[0] as Record<string, unknown> | undefined;
+    const rawSize = firstRow?.size_bytes;
+    const numericSize = Number(rawSize);
+    return Number.isFinite(numericSize) && numericSize > 0 ? numericSize : 0;
+}
+
 export async function usecaseGetSystemMetrics() {
-    // 1. Estatísticas de Entidades
+    // 1. Estatísticas de Entidades + Tamanho do Banco
     const [
         [companiesCount],
         [mothersCount],
@@ -21,6 +34,7 @@ export async function usecaseGetSystemMetrics() {
         [clientsCount],
         [servicesCount],
         [nfCount],
+        dbSizeResult,
     ] = await Promise.all([
         db.select({ count: count() }).from(companies),
         db.select({ count: count() }).from(companies).where(isNull(companies.motherId)),
@@ -29,11 +43,15 @@ export async function usecaseGetSystemMetrics() {
         db.select({ count: count() }).from(clients),
         db.select({ count: count() }).from(services),
         db.select({ count: count() }).from(nf),
+        db.execute(sql`SELECT pg_database_size(current_database())::bigint AS size_bytes`),
     ]);
 
-    // 2. Health do Sistema
+    // 2. Health do Sistema e Telemetria Real (Host + Container + Disco)
     const memory = process.memoryUsage();
     const memoryMb = Math.round(memory.rss / (1024 * 1024));
+    const databaseBytes = extractDatabaseSizeBytes(dbSizeResult);
+    const telemetry = await collectInfraTelemetry(databaseBytes);
+    const hasCriticalAlert = telemetry.alerts.some((a) => a.level === "critical");
 
     // Média estimada de acessos diários (baseada em usuários ativos com margem operacional)
     const activeUsers = usersCount.count;
@@ -41,11 +59,14 @@ export async function usecaseGetSystemMetrics() {
 
     return {
         systemHealth: {
-            status: "healthy" as const,
+            status: hasCriticalAlert ? ("degraded" as const) : ("healthy" as const),
             uptimeSeconds: Math.floor(process.uptime()),
             databaseConnection: true,
             memoryUsageMb: memoryMb,
             environment: Bun.env.NODE_ENV || process.env.NODE_ENV || "development",
+            memory: telemetry.memory,
+            storage: telemetry.storage,
+            alerts: telemetry.alerts,
         },
         stats: {
             totalCompanies: companiesCount.count,
