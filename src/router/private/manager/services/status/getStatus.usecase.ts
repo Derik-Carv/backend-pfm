@@ -30,7 +30,7 @@ export async function usecaseGetStatusService(userId: string) {
     const actives = await statusData.findActives();
 
     if (!actives || actives.length === 0) {
-        throw new Error("STATUS_SERVICE_NOT_FOUND");
+        return [];
     }
 
     return actives.map((status) => ({

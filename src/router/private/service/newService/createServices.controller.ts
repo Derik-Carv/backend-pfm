@@ -21,6 +21,7 @@ export const createServicesController = async (
             data,
             activeCompanyId,
             accessibleCompanyIds,
+            request.user.role,
         );
 
         return reply.status(201).send({

@@ -2,6 +2,7 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import type {
     CreateMotherCompanyInput,
     CreateBranchCompanyInput,
+    CreatePersonalCompanyInput,
     UpdateCompanyInput,
     UpdateMyCompanySettingsInput,
     CreateCompanyUserInput,
@@ -12,6 +13,7 @@ import {
     usecaseUpdateMotherCompany,
     usecaseUpdateMyCompanySettings,
     usecaseCreateBranchCompany,
+    usecaseCreatePersonalWorkspace,
     usecaseUpdateBranchCompany,
     usecaseListMothers,
     usecaseListBranches,
@@ -21,7 +23,9 @@ import {
     usecaseUpdateCompanyUser,
     serializeCompanySafe,
 } from "./companies.usecase";
+import { RoleRepository } from "@/database/tables/roles/roles.repository";
 import { UsersRepository } from "@/database/tables/users/users.repository";
+import { extractRequestMeta, recordAuditLog } from "@/lib/lgpd/audit";
 
 export async function createMotherCompanyController(
     request: FastifyRequest<{ Body: CreateMotherCompanyInput }>,
@@ -247,11 +251,15 @@ export async function getMyCompaniesController(
     try {
         const userId = request.user.id;
         const usersRepo = new UsersRepository();
+        const roleRepo = new RoleRepository();
         const user = await usersRepo.findId(userId);
+        const baseRole = user?.roleId
+            ? (await roleRepo.findById(user.roleId))?.name
+            : undefined;
 
         const { companies, isMother } = await usecaseGetMyCompanies(
             userId,
-            request.user.role,
+            baseRole ?? request.user.role,
             user?.primaryCompanyId,
         );
 
@@ -424,6 +432,51 @@ export async function updateMyCompanySettingsController(
     } catch (error: any) {
         if (error.message === "COMPANY_NOT_FOUND") {
             return reply.status(404).send({ message: "Company not found" });
+        }
+        return reply.status(500).send({ message: "Internal server error" });
+    }
+}
+
+export async function createPersonalCompanyController(
+    request: FastifyRequest<{ Body: CreatePersonalCompanyInput }>,
+    reply: FastifyReply,
+) {
+    try {
+        if (request.user.role === "administrator") {
+            return reply.status(403).send({
+                message: "Administradores da plataforma SaaS devem criar uma conta pessoal separada.",
+            });
+        }
+
+        const created = await usecaseCreatePersonalWorkspace(
+            request.user.id,
+            request.body ?? {},
+        );
+        void recordAuditLog({
+            companyId: created.id,
+            actorId: request.user.id,
+            actorRole: request.user.role,
+            action: "company.personal.created",
+            targetTable: "companies",
+            targetId: created.id,
+            statusCode: 201,
+            ...extractRequestMeta(request),
+        });
+        return reply.status(201).send({
+            message: "Conta pessoal (CPF) criada com sucesso!",
+            company: serializeCompanySafe(created),
+        });
+    } catch (error: any) {
+        if (error.message === "INVALID_CPF") {
+            return reply.status(400).send({ message: "CPF do usuário inválido para criar conta pessoal." });
+        }
+        if (error.message === "USER_NOT_FOUND") {
+            return reply.status(404).send({ message: "Usuário não encontrado ou inativo." });
+        }
+        if (error.message === "PERSONAL_ACCOUNT_ALREADY_EXISTS") {
+            return reply.status(409).send({
+                message: "Já existe uma conta pessoal (CPF) cadastrada para este CPF.",
+            });
         }
         return reply.status(500).send({ message: "Internal server error" });
     }

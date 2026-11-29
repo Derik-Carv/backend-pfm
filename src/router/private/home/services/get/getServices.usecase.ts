@@ -47,7 +47,6 @@ export async function usecaseGetService(
     );
 
     if (!result) throw new Error("SERVICES_DATA_ERROR");
-    if (result.total === 0) throw new Error("SERVICES_NO_DATA");
 
     return {
         list: result.list.map(({ client, status, ...service }) => ({

@@ -1,6 +1,7 @@
 import {
     createMotherCompanyBodySchema,
     createBranchCompanyBodySchema,
+    createPersonalCompanyBodySchema,
     companyIdParamsSchema,
     updateCompanyBodySchema,
     updateMyCompanySettingsBodySchema,
@@ -177,6 +178,23 @@ export const updateMyCompanySettingsOptions = {
             401: errorResponseSchema,
             403: errorResponseSchema,
             404: errorResponseSchema,
+            500: errorResponseSchema,
+        },
+    },
+};
+
+export const createPersonalCompanyOptions = {
+    schema: {
+        tags: ["Companies"],
+        summary: "Criar espaço financeiro pessoal (CPF) isolado para o usuário autenticado",
+        body: createPersonalCompanyBodySchema,
+        response: {
+            201: singleCompanyResponseSchema,
+            400: errorResponseSchema,
+            401: errorResponseSchema,
+            403: errorResponseSchema,
+            404: errorResponseSchema,
+            409: errorResponseSchema,
             500: errorResponseSchema,
         },
     },

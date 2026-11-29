@@ -11,7 +11,7 @@ import {
     userCompanies,
     users,
 } from "@/database/schema/schema";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { verifyPassword } from "@/lib/hash";
 import { extractRequestMeta, recordAuditLog } from "@/lib/lgpd/audit";
 import { rateLimitProfiles } from "@/policies/rateLimit";
@@ -22,6 +22,7 @@ import {
     maskCpf,
 } from "@/lib/lgpd/legal.constants";
 import { maskTenantDocument } from "@/utils/checkCnpj";
+import { cpfClean } from "@/utils/checkCpf";
 import { errorResponseSchema } from "@/router/error.schema";
 
 const legalAcceptanceItemSchema = z.object({
@@ -572,7 +573,15 @@ export async function registerAccountPrivacyRoutes(app: FastifyInstance) {
                     })
                     .where(eq(users.id, user.id));
 
+                const cleanedUserCpf = cpfClean(user.cpf);
+                const personalTenantPredicates = [];
                 if (user.primaryCompanyId) {
+                    personalTenantPredicates.push(eq(companies.id, user.primaryCompanyId));
+                }
+                if (cleanedUserCpf) {
+                    personalTenantPredicates.push(eq(companies.cnpj, cleanedUserCpf));
+                }
+                if (personalTenantPredicates.length > 0) {
                     await tx
                         .update(companies)
                         .set({
@@ -585,8 +594,8 @@ export async function registerAccountPrivacyRoutes(app: FastifyInstance) {
                         })
                         .where(
                             and(
-                                eq(companies.id, user.primaryCompanyId),
                                 eq(companies.accountType, "personal"),
+                                or(...personalTenantPredicates),
                             ),
                         );
                 }

@@ -2,6 +2,7 @@ import { db } from "@/database/index";
 import { companies, roles, userCompanies, users } from "@/database/schema/schema";
 import { CompaniesRepository } from "@/database/tables/companies/companies.repository";
 import { UserCompaniesRepository } from "@/database/tables/userCompanies/userCompanies.repository";
+import { ensureDefaultFinancialCategories } from "@/lib/finance/defaultCategories";
 import { hashPassword } from "@/lib/hash";
 import { maskCpf } from "@/lib/lgpd/legal.constants";
 import { cnpjClean, cnpjValidate, maskTenantDocument } from "@/utils/checkCnpj";
@@ -11,6 +12,7 @@ import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import type {
     CreateMotherCompanyInput,
     CreateBranchCompanyInput,
+    CreatePersonalCompanyInput,
     UpdateCompanyInput,
     UpdateMyCompanySettingsInput,
     CreateCompanyUserInput,
@@ -332,7 +334,9 @@ export async function usecaseGetMyCompanies(
     }
 
     const directCompanies = [...byId.values()];
-    const motherCompanies = directCompanies.filter((c) => c.motherId === null);
+    const motherCompanies = directCompanies.filter(
+        (c) => c.motherId === null && c.accountType !== "personal",
+    );
 
     if (roleName !== "colaborator" && motherCompanies.length > 0) {
         const branchGroups = await Promise.all(
@@ -347,6 +351,70 @@ export async function usecaseGetMyCompanies(
     }
 
     return { companies: directCompanies, isMother: false };
+}
+
+export async function usecaseCreatePersonalWorkspace(
+    userId: string,
+    data: CreatePersonalCompanyInput,
+) {
+    const [user] = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+    if (!user || !user.active || user.anonymizedAt) {
+        throw new Error("USER_NOT_FOUND");
+    }
+
+    const cleanedCpf = cpfClean(user.cpf);
+    if (!(await cpfValidateNormal(cleanedCpf))) {
+        throw new Error("INVALID_CPF");
+    }
+
+    const companiesRepo = new CompaniesRepository();
+    const existingPersonal = await companiesRepo.findByCnpj(cleanedCpf);
+    if (existingPersonal) {
+        throw new Error("PERSONAL_ACCOUNT_ALREADY_EXISTS");
+    }
+
+    const fullName = `${user.name} ${user.surname}`.trim() || user.username;
+    const resolvedTradeName = data.tradeName?.trim() || fullName;
+
+    try {
+        return await db.transaction(async (tx) => {
+            const [newCompany] = await tx
+                .insert(companies)
+                .values({
+                    registeredCompanyName: fullName,
+                    tradeName: resolvedTradeName,
+                    cnpj: cleanedCpf,
+                    accountType: "personal",
+                    email: user.email,
+                    phone: null,
+                    motherId: null,
+                    active: true,
+                })
+                .returning();
+
+            await tx.insert(userCompanies).values({
+                userId: user.id,
+                companyId: newCompany.id,
+                isDefault: false,
+            });
+
+            await ensureDefaultFinancialCategories(newCompany.id, tx, "personal");
+
+            return newCompany;
+        });
+    } catch (err) {
+        const pgErr = err as { code?: string; cause?: { code?: string } };
+        const pgCode = pgErr?.code ?? pgErr?.cause?.code;
+        if (pgCode === "23505") {
+            throw new Error("PERSONAL_ACCOUNT_ALREADY_EXISTS");
+        }
+        throw err;
+    }
 }
 
 export type CompanyActorScope = {

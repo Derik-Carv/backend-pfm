@@ -3,6 +3,8 @@ import { app } from "@/app";
 import { db } from "@/database/index";
 import {
     auditLogs,
+    bundled,
+    clients,
     companies,
     companyRegistrationRequests,
     costCenters,
@@ -14,10 +16,12 @@ import {
     financialSettlements,
     legalAcceptances,
     roles,
+    services,
     userCompanies,
     users,
 } from "@/database/schema/schema";
 import { EmailVerificationCodesRepository } from "@/database/tables/emailVerificationCodes/emailVerificationCodes.repository";
+import { hashPassword } from "@/lib/hash";
 import { maskCpf } from "@/lib/lgpd/legal.constants";
 import {
     cnpjValidate,
@@ -560,6 +564,47 @@ describe("Personal CPF Accounts & Document Validation", () => {
         });
         expect(bizNoClientRes.statusCode).toBe(400);
         expect(bizNoClientRes.json().error).toBe("CLIENT_REQUIRED");
+
+        // Empty business CNPJ tenant returns 200 with empty collections instead of 404
+        const [bizHomeServices, bizHomeDash, bizServicesList, bizClients, bizStatuses] =
+            await Promise.all([
+                app.inject({
+                    method: "GET",
+                    url: "/home/services?page=1&limit=10",
+                    headers: { Authorization: `Bearer ${businessToken}` },
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/home/services/index",
+                    headers: { Authorization: `Bearer ${businessToken}` },
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/services/list",
+                    headers: { Authorization: `Bearer ${businessToken}` },
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/clients?page=1&limit=10",
+                    headers: { Authorization: `Bearer ${businessToken}` },
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/manager/services/status",
+                    headers: { Authorization: `Bearer ${businessToken}` },
+                }),
+            ]);
+        expect(bizHomeServices.statusCode).toBe(200);
+        expect(bizHomeServices.json().services.list).toEqual([]);
+        expect(bizHomeServices.json().services.pagination.total).toBe(0);
+        expect(bizHomeDash.statusCode).toBe(200);
+        expect(bizHomeDash.json().data.highValueServices).toEqual([]);
+        expect(bizServicesList.statusCode).toBe(200);
+        expect(bizServicesList.json().myServicesList.list).toEqual([]);
+        expect(bizClients.statusCode).toBe(200);
+        expect(bizClients.json().clients).toEqual([]);
+        expect(bizStatuses.statusCode).toBe(200);
+        expect(Array.isArray(bizStatuses.json().status)).toBe(true);
     });
 
     it("auto-generates cost center and category codes by default and allows manual codes only when admin enables", async () => {
@@ -791,5 +836,563 @@ describe("Personal CPF Accounts & Document Validation", () => {
             },
         });
         expect(postAnonLogin.statusCode).toBe(401);
+    });
+});
+
+describe("In-App Personal Workspace for Existing CNPJ User & Workspace Switching", () => {
+    const suffix = `${Date.now().toString().slice(-6)}9`;
+    const colabEmail = `colab.${suffix}@example.test`;
+    const colabPassword = `Colab!${suffix}Aa`;
+    const colabCpf = makeValidCpf(`74${suffix}`);
+    const employerCnpj = makeValidCnpj(`35${suffix}001`);
+    const employerBranchCnpj = makeValidCnpj(`35${suffix}002`);
+    const adminCpf = makeValidCpf(`85${suffix}`);
+
+    let employerCompanyId = "";
+    let employerBranchCompanyId = "";
+    let colabUserId = "";
+    let colabToken = "";
+    let colabPersonalCompanyId = "";
+    let platformAdminId = "";
+    let platformAdminToken = "";
+
+    beforeAll(async () => {
+        await app.ready();
+
+        const [colabRole] = await db
+            .select({ id: roles.id })
+            .from(roles)
+            .where(eq(roles.name, "colaborator"))
+            .limit(1);
+        const [adminRole] = await db
+            .select({ id: roles.id })
+            .from(roles)
+            .where(eq(roles.name, "administrator"))
+            .limit(1);
+
+        if (!colabRole || !adminRole) {
+            throw new Error("Required roles must exist in test DB");
+        }
+
+        const [bizComp] = await db
+            .insert(companies)
+            .values({
+                registeredCompanyName: `Employer ${suffix} LTDA`,
+                tradeName: `Employer ${suffix}`,
+                cnpj: employerCnpj,
+                accountType: "business",
+                active: true,
+            })
+            .returning();
+        employerCompanyId = bizComp.id;
+
+        const [branchComp] = await db
+            .insert(companies)
+            .values({
+                registeredCompanyName: `Employer Branch ${suffix} LTDA`,
+                tradeName: `Employer Branch ${suffix}`,
+                cnpj: employerBranchCnpj,
+                accountType: "business",
+                motherId: employerCompanyId,
+                active: true,
+            })
+            .returning();
+        employerBranchCompanyId = branchComp.id;
+
+        const passwordHash = await hashPassword(colabPassword);
+        const [colabUser] = await db
+            .insert(users)
+            .values({
+                id: uuidv7(),
+                name: "João",
+                surname: "Colaborador",
+                username: `joao.colab.${suffix}`,
+                email: colabEmail,
+                emailVerified: true,
+                password: passwordHash,
+                roleId: colabRole.id,
+                primaryCompanyId: employerCompanyId,
+                cpf: colabCpf,
+                active: true,
+                passwordChangeRequired: false,
+                tokenVersion: 1,
+            })
+            .returning();
+        colabUserId = colabUser.id;
+
+        await db.insert(userCompanies).values({
+            userId: colabUserId,
+            companyId: employerCompanyId,
+            isDefault: true,
+        });
+
+        colabToken = app.jwt.sign({
+            id: colabUserId,
+            role: "colaborator",
+            cpf: colabCpf,
+            tv: 1,
+            acessNow: new Date().toISOString(),
+        });
+
+        const [platUser] = await db
+            .insert(users)
+            .values({
+                id: uuidv7(),
+                name: "Plat",
+                surname: "Admin",
+                username: `plat.adm.${suffix}`,
+                email: `plat.adm.${suffix}@example.test`,
+                emailVerified: true,
+                password: passwordHash,
+                roleId: adminRole.id,
+                primaryCompanyId: null,
+                cpf: adminCpf,
+                active: true,
+                passwordChangeRequired: false,
+                tokenVersion: 1,
+            })
+            .returning();
+        platformAdminId = platUser.id;
+
+        platformAdminToken = app.jwt.sign({
+            id: platformAdminId,
+            role: "administrator",
+            cpf: adminCpf,
+            tv: 1,
+            acessNow: new Date().toISOString(),
+        });
+    });
+
+    afterAll(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const companyIds = [
+            colabPersonalCompanyId,
+            employerBranchCompanyId,
+            employerCompanyId,
+        ].filter(Boolean);
+        const userIds = [colabUserId, platformAdminId].filter(Boolean);
+
+        if (userIds.length > 0) {
+            await db.delete(bundled).where(inArray(bundled.userId, userIds));
+        }
+
+        if (companyIds.length > 0) {
+            await db.delete(services).where(inArray(services.companyId, companyIds));
+            await db.delete(clients).where(inArray(clients.companyId, companyIds));
+            await db
+                .delete(financialIdempotencyKeys)
+                .where(inArray(financialIdempotencyKeys.companyId, companyIds));
+            await db
+                .delete(financialSettlements)
+                .where(inArray(financialSettlements.companyId, companyIds));
+            await db
+                .delete(financialEntries)
+                .where(inArray(financialEntries.companyId, companyIds));
+            await db
+                .delete(costCenters)
+                .where(inArray(costCenters.companyId, companyIds));
+            await db
+                .delete(financialCategories)
+                .where(inArray(financialCategories.companyId, companyIds));
+            await db
+                .delete(financialAccounts)
+                .where(inArray(financialAccounts.companyId, companyIds));
+            await db
+                .delete(auditLogs)
+                .where(inArray(auditLogs.companyId, companyIds));
+        }
+
+        if (userIds.length > 0) {
+            await db
+                .delete(auditLogs)
+                .where(inArray(auditLogs.actorId, userIds));
+            await db
+                .delete(legalAcceptances)
+                .where(inArray(legalAcceptances.userId, userIds));
+            await db
+                .delete(userCompanies)
+                .where(inArray(userCompanies.userId, userIds));
+            await db.delete(users).where(inArray(users.id, userIds));
+        }
+
+        if (companyIds.length > 0) {
+            await db.delete(companies).where(inArray(companies.id, companyIds));
+        }
+    });
+
+    it("blocks platform administrator and creates an isolated Personal (CPF) workspace for an existing CNPJ user", async () => {
+        const adminBlockedRes = await app.inject({
+            method: "POST",
+            url: "/companies/personal",
+            headers: { Authorization: `Bearer ${platformAdminToken}` },
+            payload: { tradeName: "SaaS Admin Personal" },
+        });
+        expect(adminBlockedRes.statusCode).toBe(403);
+
+        const createRes = await app.inject({
+            method: "POST",
+            url: "/companies/personal",
+            headers: { Authorization: `Bearer ${colabToken}` },
+            payload: { tradeName: "Espaço Colaborador" },
+        });
+        expect(createRes.statusCode).toBe(201);
+        const body = createRes.json();
+        expect(body.company.accountType).toBe("personal");
+        expect(body.company.tradeName).toBe("Espaço Colaborador");
+        expect(body.company.cnpj).toBe(maskCpf(colabCpf));
+        colabPersonalCompanyId = body.company.id;
+
+        const duplicateRes = await app.inject({
+            method: "POST",
+            url: "/companies/personal",
+            headers: { Authorization: `Bearer ${colabToken}` },
+            payload: { tradeName: "Duplicado" },
+        });
+        expect(duplicateRes.statusCode).toBe(409);
+        expect(duplicateRes.json().message).toContain("Já existe uma conta pessoal");
+
+        const myCompaniesRes = await app.inject({
+            method: "GET",
+            url: "/companies/me",
+            headers: { Authorization: `Bearer ${colabToken}` },
+        });
+        expect(myCompaniesRes.statusCode).toBe(200);
+        const myBody = myCompaniesRes.json();
+        expect(myBody.isMother).toBe(false);
+        expect(myBody.companies.length).toBe(2);
+
+        const bizEntry = myBody.companies.find(
+            (c: { id: string }) => c.id === employerCompanyId,
+        );
+        const persEntry = myBody.companies.find(
+            (c: { id: string }) => c.id === colabPersonalCompanyId,
+        );
+        expect(bizEntry?.accountType).toBe("business");
+        expect(persEntry?.accountType).toBe("personal");
+        expect(persEntry?.cnpj).toBe(maskCpf(colabCpf));
+
+        // Security regression: calling GET /companies/me with personal x-company-id MUST NOT leak employer branches to a colaborator
+        const meWithPersonalHeader = await app.inject({
+            method: "GET",
+            url: "/companies/me",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+        });
+        expect(meWithPersonalHeader.statusCode).toBe(200);
+        const mePersBody = meWithPersonalHeader.json();
+        expect(mePersBody.isMother).toBe(false);
+        expect(
+            mePersBody.companies.some(
+                (c: { id: string }) => c.id === employerBranchCompanyId,
+            ),
+        ).toBe(false);
+        expect(mePersBody.companies.length).toBe(2);
+    });
+
+    it("elevates permissions only inside user's own personal workspace without escalating in employer CNPJ", async () => {
+        // Inside Personal (CPF) workspace: colaborator acts as company_admin for finance & settings
+        const catRes = await app.inject({
+            method: "GET",
+            url: "/finance/categories",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+        });
+        expect(catRes.statusCode).toBe(200);
+        const categories = catRes.json().categories as Array<{
+            id: string;
+            code: string;
+        }>;
+        const expenseCat = categories.find((c) => c.code === "2.01") ?? categories[0];
+        expect(expenseCat).toBeDefined();
+
+        const entryRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+                "Idempotency-Key": `colab-pers-entry-${suffix}`,
+            },
+            payload: {
+                entryType: "payable",
+                description: "Compra pessoal do colaborador",
+                counterpartyName: "Padaria Bairro",
+                categoryId: expenseCat.id,
+                competenceDate: "2026-11-28",
+                issueDate: "2026-11-28",
+                dueDate: "2026-12-05",
+                originalAmountCents: 3500,
+                discountCents: 0,
+                interestCents: 0,
+                fineCents: 0,
+                totalInstallments: 1,
+                isIntercompany: false,
+            },
+        });
+        expect(entryRes.statusCode).toBe(201);
+
+        const settingsRes = await app.inject({
+            method: "PATCH",
+            url: "/companies/me/settings",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+            payload: { allowManualFinanceCodes: true },
+        });
+        expect(settingsRes.statusCode).toBe(200);
+        expect(settingsRes.json().company.allowManualFinanceCodes).toBe(true);
+
+        // Corporate-only routes remain blocked even inside personal workspace
+        const notesBlocked = await app.inject({
+            method: "GET",
+            url: "/notes?page=1&limit=10",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+        });
+        expect(notesBlocked.statusCode).toBe(403);
+
+        const branchesBlocked = await app.inject({
+            method: "POST",
+            url: "/companies/branches",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+            payload: {
+                registeredCompanyName: "Filial Bloqueada",
+                tradeName: "Filial Bloqueada",
+                cnpj: makeValidCnpj(`91${suffix}002`),
+            },
+        });
+        expect(branchesBlocked.statusCode).toBe(403);
+
+        // Inside Employer CNPJ workspace: colaborator still has zero finance/admin privilege escalation
+        const bizFinanceBlocked = await app.inject({
+            method: "GET",
+            url: "/finance/categories",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": employerCompanyId,
+            },
+        });
+        expect(bizFinanceBlocked.statusCode).toBe(403);
+
+        const bizSettingsBlocked = await app.inject({
+            method: "PATCH",
+            url: "/companies/me/settings",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": employerCompanyId,
+            },
+            payload: { allowManualFinanceCodes: true },
+        });
+        expect(bizSettingsBlocked.statusCode).toBe(403);
+    });
+
+    it("returns HTTP 200 with empty lists when a tenant has zero records", async () => {
+        const personalHeaders = {
+            Authorization: `Bearer ${colabToken}`,
+            "x-company-id": colabPersonalCompanyId,
+        };
+        const [homeServicesRes, homeDashRes, servicesListRes, clientsRes, statusesRes] =
+            await Promise.all([
+                app.inject({
+                    method: "GET",
+                    url: "/home/services?page=1&limit=10",
+                    headers: personalHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/home/services/index",
+                    headers: personalHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/services/list",
+                    headers: personalHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/clients?page=1&limit=10",
+                    headers: personalHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/manager/services/status",
+                    headers: personalHeaders,
+                }),
+            ]);
+
+        expect(homeServicesRes.statusCode).toBe(200);
+        expect(homeServicesRes.json().services.list).toEqual([]);
+        expect(homeServicesRes.json().services.pagination.total).toBe(0);
+        expect(homeDashRes.statusCode).toBe(200);
+        expect(homeDashRes.json().data.highValueServices).toEqual([]);
+        expect(servicesListRes.statusCode).toBe(200);
+        expect(servicesListRes.json().myServicesList.list).toEqual([]);
+        expect(clientsRes.statusCode).toBe(200);
+        expect(clientsRes.json().clients).toEqual([]);
+        expect(clientsRes.json().pagination.total).toBe(0);
+        expect(statusesRes.statusCode).toBe(200);
+        expect(Array.isArray(statusesRes.json().status)).toBe(true);
+
+        // Colaborator in employer CNPJ receives 200 empty lists on permitted endpoints and 403 on restricted routes
+        const employerHeaders = {
+            Authorization: `Bearer ${colabToken}`,
+            "x-company-id": employerCompanyId,
+        };
+        const [empHomeServices, empHomeDash, empClients, empServicesList, empStatuses] =
+            await Promise.all([
+                app.inject({
+                    method: "GET",
+                    url: "/home/services?page=1&limit=10",
+                    headers: employerHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/home/services/index",
+                    headers: employerHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/clients?page=1&limit=10",
+                    headers: employerHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/services/list",
+                    headers: employerHeaders,
+                }),
+                app.inject({
+                    method: "GET",
+                    url: "/manager/services/status",
+                    headers: employerHeaders,
+                }),
+            ]);
+
+        expect(empHomeServices.statusCode).toBe(200);
+        expect(empHomeServices.json().services.list).toEqual([]);
+        expect(empHomeDash.statusCode).toBe(200);
+        expect(empHomeDash.json().data.highValueServices).toEqual([]);
+        expect(empClients.statusCode).toBe(200);
+        expect(empClients.json().clients).toEqual([]);
+        expect(empServicesList.statusCode).toBe(403);
+        expect(empStatuses.statusCode).toBe(403);
+    });
+
+    it("allows colaborator to create and list services in own personal workspace while still blocking creation in employer CNPJ", async () => {
+        const [persClient] = await db
+            .insert(clients)
+            .values({
+                companyId: colabPersonalCompanyId,
+                registeredCompanyName: `cliente pessoal ${suffix}`,
+                tradeName: `cliente pessoal ${suffix}`,
+                active: true,
+            })
+            .returning();
+
+        const createPersServiceRes = await app.inject({
+            method: "POST",
+            url: "/services/create",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+            payload: {
+                serviceName: `Freela Pessoal ${suffix}`,
+                price: "450.00",
+                initialDate: "2026-11-28",
+                clientId: persClient.id,
+                details: "Serviço autônomo no espaço pessoal",
+            },
+        });
+        expect(createPersServiceRes.statusCode).toBe(201);
+        const createdServiceId = createPersServiceRes.json().service.id;
+
+        const listPersServicesRes = await app.inject({
+            method: "GET",
+            url: "/services/list",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+        });
+        expect(listPersServicesRes.statusCode).toBe(200);
+        expect(
+            listPersServicesRes
+                .json()
+                .myServicesList.list.some((s: { id: string }) => s.id === createdServiceId),
+        ).toBe(true);
+
+        const [empClient] = await db
+            .insert(clients)
+            .values({
+                companyId: employerCompanyId,
+                registeredCompanyName: `cliente empresa ${suffix}`,
+                tradeName: `cliente empresa ${suffix}`,
+                active: true,
+            })
+            .returning();
+
+        const empBlockedServiceRes = await app.inject({
+            method: "POST",
+            url: "/services/create",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": employerCompanyId,
+            },
+            payload: {
+                serviceName: "Tentativa indevida na empresa",
+                price: "100.00",
+                initialDate: "2026-11-28",
+                clientId: empClient.id,
+                details: "Deve ser bloqueado",
+            },
+        });
+        expect(empBlockedServiceRes.statusCode).toBe(403);
+    });
+
+    it("anonymizes user and personal CPF company without touching the employer CNPJ company", async () => {
+        const anonRes = await app.inject({
+            method: "POST",
+            url: "/account/privacy/anonymize",
+            headers: { Authorization: `Bearer ${colabToken}` },
+            payload: {
+                currentPassword: colabPassword,
+                confirmation: "ANONIMIZAR",
+            },
+        });
+        expect(anonRes.statusCode).toBe(200);
+
+        const [anonUser] = await db
+            .select()
+            .from(users)
+            .where(eq(users.id, colabUserId))
+            .limit(1);
+        expect(anonUser.active).toBe(false);
+        expect(anonUser.cpf.startsWith("ANON-")).toBe(true);
+
+        const [anonPersonalComp] = await db
+            .select()
+            .from(companies)
+            .where(eq(companies.id, colabPersonalCompanyId))
+            .limit(1);
+        expect(anonPersonalComp.active).toBe(false);
+        expect(anonPersonalComp.cnpj.startsWith("ANON-")).toBe(true);
+
+        const [untouchedEmployerComp] = await db
+            .select()
+            .from(companies)
+            .where(eq(companies.id, employerCompanyId))
+            .limit(1);
+        expect(untouchedEmployerComp.active).toBe(true);
+        expect(untouchedEmployerComp.cnpj).toBe(employerCnpj);
     });
 });

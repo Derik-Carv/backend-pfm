@@ -34,6 +34,12 @@ export const createBranchCompanyBodySchema = z.object({
     phone: z.string().optional(),
 });
 
+export const createPersonalCompanyBodySchema = z
+    .object({
+        tradeName: z.string().trim().min(2).max(200).optional(),
+    })
+    .strict();
+
 export const companyIdParamsSchema = z.object({
     id: z.string().uuid(),
 });
@@ -142,6 +148,7 @@ export const singleCompanyUserResponseSchema = z.object({
 
 export type CreateMotherCompanyInput = z.infer<typeof createMotherCompanyBodySchema>;
 export type CreateBranchCompanyInput = z.infer<typeof createBranchCompanyBodySchema>;
+export type CreatePersonalCompanyInput = z.infer<typeof createPersonalCompanyBodySchema>;
 export type UpdateCompanyInput = z.infer<typeof updateCompanyBodySchema>;
 export type UpdateMyCompanySettingsInput = z.infer<typeof updateMyCompanySettingsBodySchema>;
 export type CreateCompanyUserInput = z.infer<typeof createCompanyUserBodySchema>;

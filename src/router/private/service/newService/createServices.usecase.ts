@@ -13,6 +13,7 @@ export async function usecaseCreateService(
     data: ServiceCreateInput,
     activeCompanyId?: string,
     accessibleCompanyIds?: string[],
+    effectiveRole?: string,
 ) {
     const allowedRoles = [
         allRoles.administrator,
@@ -39,7 +40,7 @@ export async function usecaseCreateService(
         throw new Error("ROLE_NOT_FOUND");
     }
 
-    const roleCheck = allowedRoles.includes(userRole.name);
+    const roleCheck = allowedRoles.includes(effectiveRole ?? userRole.name);
 
     if (!roleCheck) {
         throw new Error("ROLE_ACESS_DENIED");

@@ -15,6 +15,7 @@ export const getMyServicesListController = async (
             userId,
             clientId,
             companyIds,
+            request.user.role,
         );
 
         return reply.status(200).send({

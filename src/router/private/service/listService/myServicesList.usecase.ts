@@ -8,6 +8,7 @@ export async function usecaseMyServicesList(
     userId: string,
     clientId?: string,
     companyIds?: string[],
+    effectiveRole?: string,
 ) {
     const userData = new UsersRepository();
     const roleData = new RoleRepository();
@@ -24,45 +25,40 @@ export async function usecaseMyServicesList(
         throw new Error("ROLE_NOT_FOUND");
     }
 
-    if (userRole.name === allRoles.colaborator) {
+    if ((effectiveRole ?? userRole.name) === allRoles.colaborator) {
         const userBundles = await bundledData.findByUserId(userId);
 
         const serviceIds = [
             ...new Set(userBundles.map((item) => item.serviceBundledId)),
         ];
 
-        if (!serviceIds || serviceIds.length === 0)
-            throw new Error("SERVICE_NOT_FOUND");
+        if (!serviceIds || serviceIds.length === 0) {
+            return { list: [] };
+        }
+
+        if (companyIds !== undefined && companyIds.length === 0) {
+            return { list: [] };
+        }
 
         const services = await Promise.all(
             serviceIds.map((id) => servicesData.findId(id)),
         );
 
         const serviceList = services.filter(
-            (s) =>
+            (s): s is NonNullable<typeof s> =>
                 Boolean(s) &&
+                s.active &&
                 (!companyIds ||
-                    companyIds.length === 0 ||
-                    (s.companyId !== null && companyIds.includes(s.companyId))),
+                    (s.companyId !== null && companyIds.includes(s.companyId))) &&
+                (!clientId || s.clientId === clientId),
         );
-
-        if (serviceList.length === 0) {
-            throw new Error("SERVICE_NOT_FOUND");
-        }
 
         return { list: serviceList };
     }
 
-    if (userRole.name != allRoles.colaborator) {
-        const services = clientId
-            ? await servicesData.findActiveByClient(clientId, companyIds)
-            : await servicesData.findActives(companyIds);
+    const services = clientId
+        ? await servicesData.findActiveByClient(clientId, companyIds)
+        : await servicesData.findActives(companyIds);
 
-        if (!services || services.length === 0)
-            throw new Error("SERVICE_NOT_FOUND");
-
-        return { list: services };
-    }
-
-    throw new Error("SERVICE_NOT_FOUND");
+    return { list: services ?? [] };
 }

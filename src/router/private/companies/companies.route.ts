@@ -2,10 +2,12 @@ import type { FastifyInstance } from "fastify";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { inspectRole } from "@/middlewares/role.middleware";
 import { allRoles } from "@/lib/roles.list";
+import { rateLimitProfiles } from "@/policies/rateLimit";
 import {
     createMotherCompanyOptions,
     updateMotherCompanyOptions,
     createBranchCompanyOptions,
+    createPersonalCompanyOptions,
     updateBranchCompanyOptions,
     listCompaniesOptions,
     listBranchesOptions,
@@ -19,6 +21,7 @@ import {
     createMotherCompanyController,
     updateMotherCompanyController,
     createBranchCompanyController,
+    createPersonalCompanyController,
     updateBranchCompanyController,
     listMothersController,
     listBranchesController,
@@ -73,4 +76,26 @@ export async function companiesRoutes(app: FastifyInstance) {
 
     // Alternância de Contexto / Meus Acessos para o Frontend
     app.get("/me", getMyCompaniesOptions, getMyCompaniesController);
+
+    // Criação de espaço pessoal (CPF) para usuário já cadastrado em empresa
+    app.register(async (personalWorkspaceRoutes) => {
+        personalWorkspaceRoutes.addHook(
+            "preHandler",
+            inspectRole([
+                allRoles.company_admin,
+                allRoles.manager,
+                allRoles.finance,
+                allRoles.observer,
+                allRoles.colaborator,
+            ]),
+        );
+        personalWorkspaceRoutes.post(
+            "/personal",
+            {
+                ...createPersonalCompanyOptions,
+                config: { rateLimit: rateLimitProfiles.sensitive },
+            },
+            createPersonalCompanyController,
+        );
+    });
 }

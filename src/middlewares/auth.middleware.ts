@@ -4,6 +4,7 @@ import { RoleRepository } from "@/database/tables/roles/roles.repository";
 import { CompaniesRepository } from "@/database/tables/companies/companies.repository";
 import { UserCompaniesRepository } from "@/database/tables/userCompanies/userCompanies.repository";
 import { isValidUuid } from "@/lib/tenant";
+import { cpfClean } from "@/utils/checkCpf";
 
 const FIRST_LOGIN_ALLOWED_ROUTES = new Set([
     "/account/password",
@@ -98,7 +99,8 @@ export async function authMiddleware(
         const canSkipTenant =
             role.name === "administrator" ||
             routeUrl.startsWith("/account/") ||
-            routeUrl === "/companies/me";
+            routeUrl === "/companies/me" ||
+            routeUrl === "/companies/personal";
 
         if (canSkipTenant) {
             return;
@@ -136,6 +138,23 @@ export async function authMiddleware(
             return reply.status(403).send({
                 message: "Forbidden: You do not have access to this company",
             });
+        }
+
+        if (targetCompany.accountType === "personal") {
+            const normalizedUserCpf = cpfClean(user.cpf);
+            if (!normalizedUserCpf || targetCompany.cnpj !== normalizedUserCpf) {
+                return reply.status(403).send({
+                    message: "Forbidden: Personal workspace belongs to another CPF",
+                });
+            }
+            // No espaço pessoal (CPF) do próprio titular, ele possui controle total sem elevar privilégios no CNPJ.
+            // Nunca elevar em /companies/me ou /companies/personal para evitar vazamento de filiais da matriz empregadora.
+            if (routeUrl !== "/companies/me" && routeUrl !== "/companies/personal") {
+                request.user = {
+                    ...request.user,
+                    role: "company_admin",
+                };
+            }
         }
     }
 

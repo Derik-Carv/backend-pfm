@@ -3,6 +3,15 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.15.0] - 2026-11-28
+
+- **Espaço Pessoal (CPF) in-app para usuários CNPJ, contrato HTTP 200 em listas vazias e hardening multi-tenant:**
+  - **`POST /companies/personal` (`companies.route.ts`, `companies.controller.ts`, `companies.usecase.ts`):** permite que usuários autenticados de empresas CNPJ (exceto `administrator` SaaS) criem um espaço financeiro pessoal (CPF) isolado, com rate limiting `sensitive` e registro de auditoria LGPD (`company.personal.created`).
+  - **Isolamento de contexto pessoal e correção de escalada (`auth.middleware.ts`, `companies.controller.ts`):** `request.user.role` é elevado a `company_admin` exclusivamente dentro do espaço pessoal do próprio CPF, mantendo `GET /companies/me` sempre avaliado pela role base do usuário no banco para impedir enumeração de filiais da matriz empregadora.
+  - **Listas vazias com HTTP 200 e `effectiveRole` em serviços (`getServices.usecase.ts`, `getStatus.usecase.ts`, `myServicesList.usecase.ts`, `createServices.usecase.ts`):** tenants recém-criados passam a retornar arrays vazios (HTTP 200) em vez de 404; `myServicesList` filtra `active` e `createServices`/`myServicesList` respeitam a role efetiva no espaço pessoal.
+  - **Anonimização LGPD (`account.privacy.ts`):** garante anonimização da conta pessoal associada ao CPF do usuário sem afetar a empresa CNPJ empregadora.
+  - **Testes (`personalAccount.test.ts`):** adicionada cobertura completa de criação, isolamento de contexto, não-vazamento de filiais em `/companies/me`, criação/listagem de serviços no espaço pessoal e anonimização segura.
+
 ## [0.14.2] - 2026-11-28
 
 - **Sincronização da borda de produção (Nginx) e hardening de PDF:**
