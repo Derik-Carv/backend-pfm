@@ -10,6 +10,7 @@ import { escapeHtml, sanitizeHeaderValue } from "@/lib/nodemailer/nodemailer";
 import { hasTenantAccess, isValidUuid } from "@/lib/tenant";
 import { assertValidPdfBuffer } from "@/router/private/NF/create/createNf.pdf";
 import { nfCreateBaseSchema } from "@/router/private/NF/nf.schemas";
+import { createClientSchema } from "@/router/private/client/client.schemas";
 import { createCompanyUserBodySchema } from "@/router/private/companies/companies.schemas";
 import { serviceCreateBaseSchema } from "@/router/private/service/myServicesList.schemas";
 import { createTypeSchema } from "@/router/private/type/type.schemas";
@@ -176,5 +177,37 @@ describe("Legal Controller Document Sanitization", () => {
         expect(sanitizeLegalControllerDocument(undefined)).toBeNull();
         expect(sanitizeLegalControllerDocument("")).toBeNull();
         expect(sanitizeLegalControllerDocument("   ")).toBeNull();
+    });
+});
+
+describe("Client Schema & Personal Workspace Effective Role", () => {
+    it("accepts empty optional cpf and validates 11-digit cpfs", () => {
+        const emptyCpfParsed = createClientSchema.safeParse({
+            registeredCompanyName: "Quatro Rodas Ltda",
+            tradeName: "Quatro Rodas",
+            cpf: "",
+            cnpj: "19.580.567/0001-02",
+        });
+        expect(emptyCpfParsed.success).toBe(true);
+        if (emptyCpfParsed.success) {
+            expect(emptyCpfParsed.data.cpf).toBeUndefined();
+        }
+
+        const validCpfParsed = createClientSchema.safeParse({
+            registeredCompanyName: "Cliente PF",
+            tradeName: "Cliente PF",
+            cpf: "529.982.247-25",
+        });
+        expect(validCpfParsed.success).toBe(true);
+        if (validCpfParsed.success) {
+            expect(validCpfParsed.data.cpf).toBe("52998224725");
+        }
+
+        const invalidCpfParsed = createClientSchema.safeParse({
+            registeredCompanyName: "Cliente Invalido",
+            tradeName: "Cliente Invalido",
+            cpf: "12345",
+        });
+        expect(invalidCpfParsed.success).toBe(false);
     });
 });

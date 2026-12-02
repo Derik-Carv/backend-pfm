@@ -21,7 +21,7 @@ export const createClientSchema = z
             .string()
             .trim()
             .transform((val) => (!val ? undefined : cpfClean(val)))
-            .refine((val) => (!val ? undefined : val.length === 11), {
+            .refine((val) => (!val ? true : val.length === 11), {
                 message: "CPF must contain exactly 11 digits",
             })
             .optional(),

@@ -1359,6 +1359,72 @@ describe("In-App Personal Workspace for Existing CNPJ User & Workspace Switching
         expect(empBlockedServiceRes.statusCode).toBe(403);
     });
 
+    it("allows colaborator to create, edit, and list clients in own personal workspace while blocking creation in employer CNPJ", async () => {
+        const createPersClientRes = await app.inject({
+            method: "POST",
+            url: "/clients",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+            payload: {
+                registeredCompanyName: `Cliente Pessoal API ${suffix}`,
+                tradeName: `Cliente Pessoal API ${suffix}`,
+                cnpj: "19.580.567/0001-02",
+                active: true,
+            },
+        });
+        expect(createPersClientRes.statusCode).toBe(201);
+        const createdClientId = createPersClientRes.json().client.id;
+
+        const editPersClientRes = await app.inject({
+            method: "PATCH",
+            url: "/clients",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+            payload: {
+                id: createdClientId,
+                tradeName: `Cliente Pessoal Editado ${suffix}`,
+            },
+        });
+        expect(editPersClientRes.statusCode).toBe(200);
+        expect(editPersClientRes.json().client.tradeName).toBe(
+            `Cliente Pessoal Editado ${suffix}`,
+        );
+
+        const listPersClientsRes = await app.inject({
+            method: "GET",
+            url: "/clients?page=1&limit=10",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": colabPersonalCompanyId,
+            },
+        });
+        expect(listPersClientsRes.statusCode).toBe(200);
+        expect(
+            listPersClientsRes
+                .json()
+                .clients.some((c: { id: string }) => c.id === createdClientId),
+        ).toBe(true);
+
+        const empBlockedClientRes = await app.inject({
+            method: "POST",
+            url: "/clients",
+            headers: {
+                Authorization: `Bearer ${colabToken}`,
+                "x-company-id": employerCompanyId,
+            },
+            payload: {
+                registeredCompanyName: `Cliente Bloqueado ${suffix}`,
+                tradeName: `Cliente Bloqueado ${suffix}`,
+                active: true,
+            },
+        });
+        expect(empBlockedClientRes.statusCode).toBe(403);
+    });
+
     it("anonymizes user and personal CPF company without touching the employer CNPJ company", async () => {
         const anonRes = await app.inject({
             method: "POST",

@@ -13,6 +13,7 @@ export function createEditClientUseCase({
         userId: string,
         data: EditClientInput,
         accessibleCompanyIds?: string[],
+        effectiveRole?: string,
     ) {
         const allowedRoles = [
             allRoles.administrator,
@@ -28,7 +29,8 @@ export function createEditClientUseCase({
 
         if (!role) throw new Error("ROLE_NOT_FOUND");
 
-        const roleCheck = allowedRoles.includes(role.name);
+        const actorRole = effectiveRole ?? role.name;
+        const roleCheck = allowedRoles.includes(actorRole);
 
         if (!roleCheck) {
             throw new Error("ROLE_ACESS_DENIED");

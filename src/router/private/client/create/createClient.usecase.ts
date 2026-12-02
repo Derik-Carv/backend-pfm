@@ -11,6 +11,7 @@ export function injectUseCaseCreateClient({
         userId: string,
         data: CreateClientInput,
         companyId?: string,
+        effectiveRole?: string,
     ) {
         const allowedRoles = [
             allRoles.administrator,
@@ -25,7 +26,8 @@ export function injectUseCaseCreateClient({
         const role = await findRole.findById(user.roleId);
         if (!role) throw new Error("ROLE_NOT_FOUND");
 
-        if (!allowedRoles.includes(role.name)) {
+        const actorRole = effectiveRole ?? role.name;
+        if (!allowedRoles.includes(actorRole)) {
             throw new Error("ROLE_ACESS_DENIED");
         }
 

@@ -24,6 +24,7 @@ export const editClientController = async (
             userId,
             data,
             accessibleCompanyIds,
+            request.user.role,
         );
 
         return reply.status(200).send({

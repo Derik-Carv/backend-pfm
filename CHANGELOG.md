@@ -3,6 +3,12 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.15.1] - 2026-12-02
+
+- **Correção preventiva em `/clients` para Espaço Pessoal (CPF) e validação opcional (`createClient`, `editClient`, `client.schemas.ts`):**
+  - `createClient.usecase.ts` e `editClient.usecase.ts` agora avaliam `effectiveRole` (`request.user.role`, elevada para `company_admin` pelo `authMiddleware` no espaço pessoal do titular), permitindo que usuários com role base restrita criem e editem clientes no próprio espaço CPF sem `403`.
+  - Corrigido o `.refine` de `cpf` opcional em `client.schemas.ts` para aceitar string vazia transformada em `undefined` sem erro de validação.
+
 ## [0.15.0] - 2026-11-28
 
 - **Monitoramento alarmante de infraestrutura na VPS (`GET /admin/system/metrics`, `src/lib/infraMetrics.ts`, `src/router/private/admin/system/`):**

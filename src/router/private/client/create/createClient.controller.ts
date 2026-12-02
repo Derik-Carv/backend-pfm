@@ -20,7 +20,12 @@ export const createClientController = async (
         const userId = request.user.id;
         const companyId = request.tenant?.activeCompanyId;
 
-        const newClient = await usecaseCreateClient(userId, data, companyId);
+        const newClient = await usecaseCreateClient(
+            userId,
+            data,
+            companyId,
+            request.user.role,
+        );
 
         return reply.status(201).send({
             message: "Client register with sucess",
