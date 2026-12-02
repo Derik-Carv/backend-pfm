@@ -5,6 +5,9 @@ permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
 ## [0.15.1] - 2026-12-02
 
+- **Ampliação da validade do JWT para `1h` e revalidação de tokens expirados (`src/lib/jwt/jwt.ts`, `SECURITY.md`, `personalAccount.test.ts`):**
+  - Aumentado `expiresIn` de `"30m"` para `"1h"` (`JWT_EXPIRES_IN_SECONDS = 3600`), mantendo assinatura `HS256`, revogação imediata via `token_version` e checagem ativa de usuário/role no `authMiddleware`.
+  - Adicionado teste de integração validando emissão com duração exata de `3600s` e rejeição `401` (`Unauthorized: Invalid or expired token`) para tokens expirados.
 - **Correção preventiva em `/clients` para Espaço Pessoal (CPF) e validação opcional (`createClient`, `editClient`, `client.schemas.ts`):**
   - `createClient.usecase.ts` e `editClient.usecase.ts` agora avaliam `effectiveRole` (`request.user.role`, elevada para `company_admin` pelo `authMiddleware` no espaço pessoal do titular), permitindo que usuários com role base restrita criem e editem clientes no próprio espaço CPF sem `403`.
   - Corrigido o `.refine` de `cpf` opcional em `client.schemas.ts` para aceitar string vazia transformada em `undefined` sem erro de validação.

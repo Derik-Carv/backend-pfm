@@ -12,7 +12,7 @@
 - **Runtime e Linguagem:** Bun 1.x + TypeScript 5.9 (`strict`).
 - **Framework HTTP e Contratos:** Fastify v5 + Zod 4 (`fastify-type-provider-zod`) + Swagger/OpenAPI (carregado dinamicamente apenas em desenvolvimento).
 - **Banco de Dados e ORM:** PostgreSQL 16+ + Drizzle ORM (`postgres.js`).
-- **Autenticação e Sessão:** `@fastify/jwt` (HS256, 30 min, revogação via `token_version`) + Argon2id (`Bun.password`) + verificação de e-mail/OTP (`email_verification_codes`).
+- **Autenticação e Sessão:** `@fastify/jwt` (HS256, 1 hora, revogação via `token_version`) + Argon2id (`Bun.password`) + verificação de e-mail/OTP (`email_verification_codes`).
 - **Autorização e Multi-Tenancy:** RBAC (`allRoles`) + contexto hierárquico matriz/filial (`x-company-id`, `x-view-scope`) + isolamento `colaborator`/`bundled`.
 - **Upload, Arquivos e E-mail:** `@fastify/multipart` + `pdfjs-dist` (PDFs de NF em `archives/` particionados por `companyId`) + `nodemailer` (SMTP).
 - **Segurança de Borda e Observabilidade:** `@fastify/cors`, `@fastify/helmet`, `@fastify/rate-limit`, Pino + envio nativo em lote para Axiom (`src/config/logger.ts`) + auditoria LGPD (`audit_logs`, `legal_acceptances`, `security_incidents`).
@@ -122,7 +122,7 @@ Antes de concluir qualquer alteração neste repositório, verifique:
 
 - **Segredo forte e fail-fast:** `JWT_SECRET` deve ter entropia mínima de 256 bits (32+ bytes aleatórios) em produção. A aplicação deve recusar subir em `NODE_ENV=production` se `JWT_SECRET` estiver ausente, curto ou igual ao valor de `.env.example`.
 - **Algoritmo explícito e verificação estrita:** Fixar algoritmo simétrico forte (`HS256`) tanto na assinatura (`jwtTokenGenerate`) quanto na verificação (`jwtVerify`) para evitar ataques de `alg: none` ou confusão de algoritmo.
-- **Expiração curta e payload mínimo:** Manter `expiresIn: "30m"` (ou menor) e incluir no payload apenas claims estritamente necessários (`id`/`sub`, `role` informativo, `iat`, `exp`). Nunca colocar CPF, e-mail, dados bancários ou segredos no token.
+- **Expiração curta e payload mínimo:** Manter `expiresIn: "1h"` (com revogação imediata via `token_version` em troca/reset de senha, desativação ou anonimização) e incluir no payload apenas claims estritamente necessários (`id`/`sub`, `role` informativo, `tv`, `iat`, `exp`). Nunca colocar CPF, e-mail, dados bancários ou segredos no token.
 - **Revogação e estado no banco:** Como já implementado em `src/middlewares/auth.middleware.ts`, **sempre** revalidar usuário ativo, role ativa e permissões de tenant no banco em cada requisição protegida.
 - **Invalidação em troca/reset de senha e desativação:** Além da checagem de `user.active`, registrar `passwordUpdatedAt` (ou `tokenVersion`) no usuário e validar contra o `iat` (ou `tokenVersion`) do JWT para invalidar imediatamente tokens emitidos antes de troca/redefinição de senha ou comprometimento de conta.
 - **Transporte seguro:** Enviar tokens apenas no header `Authorization: Bearer <token>` sobre HTTPS; nunca passar JWT em query string (`?token=...`), pois vaza em logs de proxy, histórico e `Referer`.

@@ -1,5 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
+export const JWT_EXPIRES_IN = "1h";
+export const JWT_EXPIRES_IN_SECONDS = 3600;
+
 export function jwtTokenGenerate(
     app: FastifyInstance,
     payload: { id: string; role: string; tokenVersion?: number },
@@ -14,7 +17,7 @@ export function jwtTokenGenerate(
             },
             {
                 sub: payload.id,
-                expiresIn: "30m",
+                expiresIn: JWT_EXPIRES_IN,
                 algorithm: "HS256",
             },
         );

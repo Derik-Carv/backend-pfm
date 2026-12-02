@@ -23,6 +23,7 @@ import {
 import { EmailVerificationCodesRepository } from "@/database/tables/emailVerificationCodes/emailVerificationCodes.repository";
 import { hashPassword } from "@/lib/hash";
 import { maskCpf } from "@/lib/lgpd/legal.constants";
+import { JWT_EXPIRES_IN_SECONDS, jwtTokenGenerate } from "@/lib/jwt/jwt";
 import {
     cnpjValidate,
     maskTenantDocument,
@@ -1423,6 +1424,55 @@ describe("In-App Personal Workspace for Existing CNPJ User & Workspace Switching
             },
         });
         expect(empBlockedClientRes.statusCode).toBe(403);
+    });
+
+    it("issues 1h HS256 JWT tokens and rejects expired tokens with 401", async () => {
+        const issuedToken = jwtTokenGenerate(app, {
+            id: colabUserId,
+            role: "colaborator",
+            tokenVersion: 1,
+        });
+        const [headerB64, payloadB64] = issuedToken.split(".");
+        const header = JSON.parse(
+            Buffer.from(headerB64, "base64url").toString("utf8"),
+        ) as { alg?: string };
+        const payload = JSON.parse(
+            Buffer.from(payloadB64, "base64url").toString("utf8"),
+        ) as { iat?: number; exp?: number; sub?: string };
+
+        expect(header.alg).toBe("HS256");
+        expect(payload.sub).toBe(colabUserId);
+        expect(typeof payload.iat).toBe("number");
+        expect(typeof payload.exp).toBe("number");
+        expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(
+            JWT_EXPIRES_IN_SECONDS,
+        );
+
+        const expiredToken = app.jwt.sign(
+            {
+                id: colabUserId,
+                role: "colaborator",
+                tv: 1,
+                acessNow: new Date().toISOString(),
+            },
+            {
+                sub: colabUserId,
+                expiresIn: -10,
+                algorithm: "HS256",
+            },
+        );
+
+        const expiredRes = await app.inject({
+            method: "GET",
+            url: "/companies/me",
+            headers: {
+                Authorization: `Bearer ${expiredToken}`,
+            },
+        });
+        expect(expiredRes.statusCode).toBe(401);
+        expect(expiredRes.json().message).toBe(
+            "Unauthorized: Invalid or expired token",
+        );
     });
 
     it("anonymizes user and personal CPF company without touching the employer CNPJ company", async () => {
