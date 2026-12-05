@@ -336,7 +336,7 @@ Todo módulo futuro envolvendo **contas a pagar/receber, fluxo de caixa, concili
 
 ## Diagnóstico Atual do Projeto (Status vs. Backlog de Hardening)
 
-*Estado atualizado em `2026-11-28` após revisão de segurança da versão PF (CPF) + Códigos Financeiros Manuais/Automáticos e rodadas P1/P2/P3:*
+*Estado atualizado em `2026-12-05` após revisão geral de segurança da versão `v0.16.0` (espaço pessoal CPF in-app, TTL JWT `1h`, telemetria VPS e PWA):*
 
 ### Controles implementados e verificados
 
@@ -360,10 +360,15 @@ Todo módulo futuro envolvendo **contas a pagar/receber, fluxo de caixa, concili
   - **P3 (`finance`, `account`, `lgpd`, `adminData`):** `Cache-Control: private, no-store` e rate limit `sensitive` em `GET /finance/reports/export` (e `Cache-Control: private, no-store` nas rotas `/account/privacy/*`), expurgo de `financial_idempotency_keys` após 30 dias em `retention.ts` (exposto em `/admin/lgpd/cleanup`), e rejeição com `400` de payloads vazios/fora da allowlist em `/admin/data/:table`.
 - Suporte e blindagem para contas pessoais (CPF) e códigos financeiros automáticos/manuais (`2026-11-28`):
   - Validação completa de CNPJ (`src/utils/checkCnpj.ts`), mascaramento consistente (`maskTenantDocument`) em `/companies/*`, `/account/privacy/*`, `/admin/company-requests` e `/admin/system/hierarchy` (incluindo filiais), isolamento `isConsolidated = false`, bloqueio de `/nf`, `/notes` e `/movimentations` para `accountType = "personal"`, auto-geração de códigos respeitando limite de banda (`CATEGORY_CODE_BAND_EXHAUSTED`), validação matemática antes de consultas ao banco em `request-code`, tratamento de `23505` no auto-cadastro PF, trava de `counterpartyName` pós-baixa e anonimização LGPD completa em `users`, `companies` e `company_registration_requests` (com `token_version` incrementado e constraint `ANON-%` em `0021_personal_cpf_accounts.sql`).
-- Correções pós-auditoria passiva em produção (`2026-11-28` / `v0.14.1`):
+- Correções pós-auditoria passiva em produção (`2026-11-28` / `v0.14.1`–`v0.14.2`):
   - **LGPD (`src/lib/lgpd/legal.constants.ts`):** `sanitizeLegalControllerDocument` mascara automaticamente CPFs de 11 dígitos em `GET /public/legal` (`***.XXX.XXX-**`), preservando CNPJs (14 dígitos) e textos descritivos.
-  - **Nginx & Containers (`infra/nginx-backend-pfm.conf`, `Dockerfile`, `compose.yaml`, `compose.production.yaml`):** `server_tokens off;` na porta 80, deduplicação de headers de segurança via `proxy_hide_header`, descarte `444` para `/server-status`, tags fixadas (`oven/bun:1.4.5-alpine`, `postgres:16.15-alpine`) e `cap_drop: ALL` + `cap_add` mínimo no PostgreSQL de produção.
-- Suíte de testes automatizados (`bun test`: 38 testes passando em `src/tests/finance.test.ts`, `src/tests/personalAccount.test.ts`, `src/tests/security.test.ts` e `src/tests/infra.test.ts`).
+  - **Nginx & Containers (`infra/nginx-backend-pfm.conf`, `Dockerfile`, `compose.yaml`, `compose.production.yaml`):** `server_tokens off;` global (incluindo porta 80), `default_server` na porta 80 descartando (`444`) acessos por IP bruto/`Host` desconhecido, deduplicação de headers de segurança via `proxy_hide_header`, descarte `444` para `/server-status`, tags fixadas (`oven/bun:1.4.5-alpine`, `postgres:16.15-alpine`) e `cap_drop: ALL` + `cap_add` mínimo no PostgreSQL de produção.
+  - **PDF (`src/router/private/NF/create/createNf.pdf.ts`):** `enableXfa: false` explícito no `pdfjs-dist` (`6.5.438`, sem `eval`/`new Function`).
+  - **DNS (`derikdev.cloud`):** DMARC endurecido para `p=quarantine; adkim=s; aspf=s; rua=mailto:derikdev@derikdev.cloud` e `CAA` restrito à `letsencrypt.org`.
+- Evoluções de segurança `v0.15.0`–`v0.16.0` (`2026-11-28`–`2026-12-05`):
+  - **Espaço Pessoal CPF in-app (`POST /companies/personal`, `auth.middleware.ts`, `clients`):** criação vinculada estritamente a `users.cpf`, bloqueio para `administrator`, elevação contextual de `role` para `company_admin` apenas dentro do próprio workspace CPF (excluindo `/companies/me` e `/companies/personal`), e `effectiveRole` respeitado em `/clients`.
+  - **Sessão & Telemetria (`src/lib/jwt/jwt.ts`, `src/lib/infraMetrics.ts`, `frontend-pfm`):** TTL do JWT ajustado para `1h` com revalidação proativa no frontend e testes de rejeição de token expirado; telemetria de RAM/cgroup/swap/disco restrita a `/admin/system`; Service Worker PWA (`public/sw.js`) limitado a estáticos same-origin sem header `Authorization`.
+- Suíte de testes automatizados (`bun test`: **51 testes passando, 0 falhando** em `src/tests/finance.test.ts`, `src/tests/personalAccount.test.ts`, `src/tests/security.test.ts` e `src/tests/infra.test.ts`).
 
 > **Aviso operacional de deploy (volume `nf_archives`):** Como o container de produção do backend executa como `USER bun`, se o volume `nf_archives` já existir na VM com dono `root:root`, execute `docker compose -f compose.yaml -f compose.production.yaml run --rm --user root backend chown -R bun:bun /usr/src/app/archives` e aplique a migration `drizzle/0019_user_token_version.sql` ao atualizar a produção.
 
