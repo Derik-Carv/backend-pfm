@@ -3,7 +3,7 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
-## [0.15.1] - 2026-12-02
+## [0.16.0] - 2026-12-05
 
 - **Ampliação da validade do JWT para `1h` e revalidação de tokens expirados (`src/lib/jwt/jwt.ts`, `SECURITY.md`, `personalAccount.test.ts`):**
   - Aumentado `expiresIn` de `"30m"` para `"1h"` (`JWT_EXPIRES_IN_SECONDS = 3600`), mantendo assinatura `HS256`, revogação imediata via `token_version` e checagem ativa de usuário/role no `authMiddleware`.
