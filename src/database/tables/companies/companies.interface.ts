@@ -10,6 +10,9 @@ export type UpdateCompanyDatabaseInput = Partial<
         | "tradeName"
         | "email"
         | "phone"
+        | "pixKeyType"
+        | "pixKey"
+        | "pixBankName"
         | "active"
         | "allowManualFinanceCodes"
     >

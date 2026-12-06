@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const pixKeyTypeEnum = z.enum(["cnpj", "email", "phone", "evp"]);
+
 export const companyAdminRolesEnum = z.enum([
     "company_admin",
     "manager",
@@ -55,9 +57,38 @@ export const updateCompanyBodySchema = z.object({
 
 export const updateMyCompanySettingsBodySchema = z
     .object({
-        allowManualFinanceCodes: z.boolean(),
+        allowManualFinanceCodes: z.boolean().optional(),
+        email: z
+            .union([
+                z.string().trim().email().max(150).toLowerCase(),
+                z.literal(""),
+                z.null(),
+            ])
+            .optional(),
+        phone: z
+            .union([z.string().trim().max(25), z.literal(""), z.null()])
+            .optional(),
+        pixKeyType: pixKeyTypeEnum.nullable().optional(),
+        pixKey: z
+            .union([z.string().trim().max(120), z.literal(""), z.null()])
+            .optional(),
+        pixBankName: z
+            .union([z.string().trim().max(60), z.literal(""), z.null()])
+            .optional(),
     })
-    .strict();
+    .strict()
+    .refine(
+        (data) =>
+            data.allowManualFinanceCodes !== undefined ||
+            data.email !== undefined ||
+            data.phone !== undefined ||
+            data.pixKeyType !== undefined ||
+            data.pixKey !== undefined ||
+            data.pixBankName !== undefined,
+        {
+            message: "Informe ao menos uma configuração para atualizar.",
+        },
+    );
 
 export const companyResponseSchema = z.object({
     id: z.string().uuid(),
@@ -68,6 +99,9 @@ export const companyResponseSchema = z.object({
     allowManualFinanceCodes: z.boolean().optional(),
     email: z.string().nullable().optional(),
     phone: z.string().nullable().optional(),
+    pixKeyType: pixKeyTypeEnum.nullable().optional(),
+    pixKey: z.string().nullable().optional(),
+    pixBankName: z.string().nullable().optional(),
     motherId: z.string().uuid().nullable().optional(),
     active: z.boolean(),
     createdAt: z.date(),

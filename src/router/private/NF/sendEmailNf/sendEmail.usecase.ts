@@ -3,7 +3,15 @@ import { CompaniesRepository } from "@/database/tables/companies/companies.repos
 import { resolveSafeArchivePath, verifyRealArchivePath } from "@/lib/archivePath";
 import { hasTenantAccess } from "@/lib/tenant";
 import type { NfSendEmailInput } from "../nf.schemas";
+import type { NfPixKeyType } from "@/lib/nodemailer/nodemailer";
 import { sendEmailNf } from "@/lib/nodemailer/nodemailer";
+
+const VALID_PIX_KEY_TYPES = new Set<NfPixKeyType>([
+    "cnpj",
+    "email",
+    "phone",
+    "evp",
+]);
 
 export function injejctSendEmailNf({
     findNf,
@@ -58,14 +66,36 @@ export function injejctSendEmailNf({
             : null;
         const companySender = company
             ? {
+                  registeredCompanyName: company.registeredCompanyName,
                   tradeName: company.tradeName,
+                  cnpj: company.cnpj,
                   phone: company.phone,
                   email: company.email,
               }
             : undefined;
 
-        const details =
-            nfData.details?.trim() || "cobrança de serviços prestados";
+        const pixKeyType =
+            company?.pixKeyType &&
+            VALID_PIX_KEY_TYPES.has(company.pixKeyType as NfPixKeyType)
+                ? (company.pixKeyType as NfPixKeyType)
+                : null;
+
+        const pixInfo =
+            company &&
+            company.accountType !== "personal" &&
+            pixKeyType &&
+            company.pixKey
+                ? {
+                      receiver: company.registeredCompanyName,
+                      cnpj: company.cnpj,
+                      keyType: pixKeyType,
+                      key:
+                          pixKeyType === "cnpj"
+                              ? company.cnpj
+                              : company.pixKey,
+                      bankName: company.pixBankName,
+                  }
+                : undefined;
 
         return await sendEmailNf({
             numberNf: nf.numberNf,
@@ -73,10 +103,10 @@ export function injejctSendEmailNf({
             emissionDate: nf.emissionDate,
             acessKey: nf.acessKey,
             clientName: client.tradeName || client.registeredCompanyName,
-            details,
             destinationEmail: nfData.destinationEmail,
             attachmentPath,
             companySender,
+            pixInfo,
         });
     };
 }

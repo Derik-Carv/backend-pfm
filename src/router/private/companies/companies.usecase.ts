@@ -9,6 +9,7 @@ import { cnpjClean, cnpjValidate, maskTenantDocument } from "@/utils/checkCnpj";
 import { cpfClean, cpfValidateNormal } from "@/utils/checkCpf";
 import { generateNick, slugifyCompanyName } from "@/utils/createNick";
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { z } from "zod";
 import type {
     CreateMotherCompanyInput,
     CreateBranchCompanyInput,
@@ -18,6 +19,7 @@ import type {
     CreateCompanyUserInput,
     UpdateCompanyUserInput,
 } from "./companies.schemas";
+import type { UpdateCompanyDatabaseInput } from "@/database/tables/companies/companies.interface";
 
 export async function resolveUniqueUsername(
     baseUsername: string,
@@ -52,15 +54,26 @@ export async function resolveUniqueUsername(
     throw new Error("USERNAME_ALREADY_EXISTS");
 }
 
+const validPixKeyTypes = new Set(["cnpj", "email", "phone", "evp"]);
+
 export function serializeCompanySafe<
-    T extends { cnpj: string; accountType?: string | null },
+    T extends {
+        cnpj: string;
+        accountType?: string | null;
+        pixKeyType?: string | null;
+    },
 >(company: T) {
+    const normalizedPixKeyType =
+        company.pixKeyType && validPixKeyTypes.has(company.pixKeyType)
+            ? (company.pixKeyType as "cnpj" | "email" | "phone" | "evp")
+            : null;
     return {
         ...company,
         accountType:
             company.accountType === "personal"
                 ? ("personal" as const)
                 : ("business" as const),
+        pixKeyType: normalizedPixKeyType,
         cnpj: maskTenantDocument(company.cnpj, company.accountType),
     };
 }
@@ -216,9 +229,140 @@ export async function usecaseUpdateMyCompanySettings(
         throw new Error("COMPANY_NOT_FOUND");
     }
 
-    const updated = await companiesRepo.update(companyId, {
-        allowManualFinanceCodes: data.allowManualFinanceCodes,
-    });
+    const updates: UpdateCompanyDatabaseInput = {};
+
+    if (data.allowManualFinanceCodes !== undefined) {
+        updates.allowManualFinanceCodes = data.allowManualFinanceCodes;
+    }
+
+    if (data.email !== undefined) {
+        if (data.email === null || data.email === "") {
+            updates.email = null;
+        } else {
+            if (/[\r\n\0]/.test(data.email)) {
+                throw new Error("INVALID_EMAIL");
+            }
+            updates.email = data.email.trim().toLowerCase();
+        }
+    }
+
+    if (data.phone !== undefined) {
+        if (data.phone === null || data.phone === "") {
+            updates.phone = null;
+        } else {
+            const trimmedPhone = data.phone.trim();
+            const phoneDigits = trimmedPhone.replace(/\D/g, "");
+            if (
+                !/^[0-9+\-()\s]{8,25}$/.test(trimmedPhone) ||
+                phoneDigits.length < 8 ||
+                phoneDigits.length > 15
+            ) {
+                throw new Error("INVALID_PHONE");
+            }
+            updates.phone = trimmedPhone;
+        }
+    }
+
+    const hasPixInput =
+        data.pixKeyType !== undefined ||
+        data.pixKey !== undefined ||
+        data.pixBankName !== undefined;
+
+    if (hasPixInput) {
+        const hasNonEmptyPixInput =
+            (data.pixKeyType !== undefined && data.pixKeyType !== null) ||
+            (data.pixKey !== undefined &&
+                data.pixKey !== null &&
+                data.pixKey.trim() !== "") ||
+            (data.pixBankName !== undefined &&
+                data.pixBankName !== null &&
+                data.pixBankName.trim() !== "");
+
+        if (target.accountType === "personal" && hasNonEmptyPixInput) {
+            throw new Error("PERSONAL_PIX_NOT_SUPPORTED");
+        }
+
+        if (data.pixKeyType === null) {
+            updates.pixKeyType = null;
+            updates.pixKey = null;
+            updates.pixBankName = null;
+        } else {
+            const effectiveType =
+                data.pixKeyType !== undefined ? data.pixKeyType : target.pixKeyType;
+
+            if (!effectiveType) {
+                if (hasNonEmptyPixInput) {
+                    throw new Error("PIX_KEY_TYPE_REQUIRED");
+                }
+                updates.pixKeyType = null;
+                updates.pixKey = null;
+                updates.pixBankName = null;
+            } else {
+                updates.pixKeyType = effectiveType;
+
+                if (effectiveType === "cnpj") {
+                    updates.pixKey = target.cnpj;
+                } else {
+                    const candidateKey = (
+                        data.pixKey !== undefined ? data.pixKey : target.pixKey
+                    )?.trim();
+                    if (!candidateKey || /[\r\n\0]/.test(candidateKey)) {
+                        throw new Error("INVALID_PIX_KEY");
+                    }
+
+                    if (effectiveType === "email") {
+                        const parsedEmail = z
+                            .string()
+                            .trim()
+                            .email()
+                            .max(120)
+                            .toLowerCase()
+                            .safeParse(candidateKey);
+                        if (!parsedEmail.success) {
+                            throw new Error("INVALID_PIX_KEY");
+                        }
+                        updates.pixKey = parsedEmail.data;
+                    } else if (effectiveType === "phone") {
+                        const phoneDigits = candidateKey.replace(/\D/g, "");
+                        if (
+                            phoneDigits.length < 10 ||
+                            phoneDigits.length > 13 ||
+                            (phoneDigits.length >= 12 &&
+                                !phoneDigits.startsWith("55"))
+                        ) {
+                            throw new Error("INVALID_PIX_KEY");
+                        }
+                        updates.pixKey = phoneDigits;
+                    } else if (effectiveType === "evp") {
+                        if (
+                            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                                candidateKey,
+                            )
+                        ) {
+                            throw new Error("INVALID_PIX_KEY");
+                        }
+                        updates.pixKey = candidateKey.toLowerCase();
+                    }
+                }
+
+                if (data.pixBankName !== undefined) {
+                    const rawBank = data.pixBankName?.trim() || "";
+                    if (!rawBank) {
+                        updates.pixBankName = null;
+                    } else if (
+                        /(https?:\/\/|www\.|[\r\n\0])/i.test(rawBank) ||
+                        !/^[A-Za-zÀ-ÿ0-9 .\-/&]{2,60}$/.test(rawBank)
+                    ) {
+                        throw new Error("INVALID_PIX_BANK_NAME");
+                    } else {
+                        updates.pixBankName = rawBank;
+                    }
+                }
+            }
+        }
+    }
+
+    const updated = await companiesRepo.update(companyId, updates);
     if (!updated) {
         throw new Error("COMPANY_NOT_FOUND");
     }

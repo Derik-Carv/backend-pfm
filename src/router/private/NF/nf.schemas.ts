@@ -165,12 +165,6 @@ export const sendEmailNfSchema = z
     .object({
         nfId: z.string().uuid().optional(),
         numberNf: z.string().trim().min(1).max(50).optional(),
-        type: z.string().max(100).optional(),
-        value: z.string().max(50).optional(),
-        emissionDate: z.string().max(50).optional(),
-        acessKey: z.string().max(50).optional(),
-        clientName: z.string().max(150).optional(),
-        details: z.string().trim().max(500).optional(),
         destinationEmail: z.email(),
     })
     .refine((data) => Boolean(data.nfId || data.numberNf), {

@@ -3,6 +3,16 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.17.0] - 2026-12-06
+
+- **Proteção anti-phishing no envio de Nota Fiscal por e-mail (`src/router/private/NF/nf.schemas.ts`, `src/lib/nodemailer/nodemailer.ts`, `src/router/private/NF/sendEmailNf/sendEmail.usecase.ts`):**
+  - Restringido `sendEmailNfSchema` para aceitar apenas `{ nfId, numberNf, destinationEmail }`, removendo `details`, `value` e `clientName` enviados pelo cliente (zero texto livre editável no corpo do e-mail).
+  - Padronizado `buildNfEmailContent` com texto-base controlado pela plataforma, formatação BRL (`R$ X.XXX,XX`), data BR (`DD/MM/AAAA`) e CNPJ formatado, além de `Reply-To` para o e-mail da unidade emissora, exibição de telefone e e-mail em texto puro no rodapé, versões HTML e `text` e bloco PIX opcional com Razão Social e CNPJ fixos e aviso anti-fraude.
+- **Migration `0023` e preferências de contato/PIX por empresa (`drizzle/0023_company_nf_email_pix.sql`, `src/database/schema/schema.ts`, `src/router/private/companies/`):**
+  - Adicionadas as colunas `pix_key_type` (`cnpj`, `email`, `phone`, `evp`), `pix_key` e `pix_bank_name` em `companies` com constraint `companies_pix_key_type_check`, retornadas também em `GET /companies/me`.
+  - Estendido `PATCH /companies/me/settings` (`company_admin`) para salvar contato (`email`, `phone`) e PIX da unidade ativa com validação estrita, vinculação forçada ao CNPJ próprio quando `pixKeyType === "cnpj"`, bloqueio de links no nome do banco, bloqueio em contas pessoais (CPF) e auditoria LGPD (`company.settings.updated`).
+- **Testes:** Adicionados testes unitários e de integração em `src/tests/security.test.ts` e `src/tests/personalAccount.test.ts`.
+
 ## [0.16.0] - 2026-12-05
 
 - **Ampliação da validade do JWT para `1h` e revalidação de tokens expirados (`src/lib/jwt/jwt.ts`, `SECURITY.md`, `personalAccount.test.ts`):**

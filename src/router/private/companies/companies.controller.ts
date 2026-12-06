@@ -425,6 +425,17 @@ export async function updateMyCompanySettingsController(
         }
 
         const updated = await usecaseUpdateMyCompanySettings(companyId, request.body);
+        void recordAuditLog({
+            companyId: updated.id,
+            actorId: request.user.id,
+            actorRole: request.user.role,
+            action: "company.settings.updated",
+            targetTable: "companies",
+            targetId: updated.id,
+            metadata: { updatedFields: Object.keys(request.body ?? {}) },
+            ...extractRequestMeta(request),
+        });
+
         return reply.status(200).send({
             message: "Preferências da conta atualizadas com sucesso",
             company: serializeCompanySafe(updated),
@@ -432,6 +443,34 @@ export async function updateMyCompanySettingsController(
     } catch (error: any) {
         if (error.message === "COMPANY_NOT_FOUND") {
             return reply.status(404).send({ message: "Company not found" });
+        }
+        if (error.message === "INVALID_EMAIL") {
+            return reply.status(400).send({ message: "E-mail de contato inválido." });
+        }
+        if (error.message === "INVALID_PHONE") {
+            return reply.status(400).send({
+                message: "Telefone inválido. Informe entre 8 e 15 dígitos numéricos.",
+            });
+        }
+        if (error.message === "PERSONAL_PIX_NOT_SUPPORTED") {
+            return reply.status(400).send({
+                message: "Contas pessoais (CPF) não emitem Notas Fiscais nem configuram PIX empresarial.",
+            });
+        }
+        if (error.message === "PIX_KEY_TYPE_REQUIRED") {
+            return reply.status(400).send({
+                message: "Selecione o tipo da chave PIX antes de salvar os dados de pagamento.",
+            });
+        }
+        if (error.message === "INVALID_PIX_KEY") {
+            return reply.status(400).send({
+                message: "Chave PIX inválida para o tipo selecionado.",
+            });
+        }
+        if (error.message === "INVALID_PIX_BANK_NAME") {
+            return reply.status(400).send({
+                message: "Nome do banco inválido (use apenas letras, números e pontuação simples, sem links).",
+            });
         }
         return reply.status(500).send({ message: "Internal server error" });
     }

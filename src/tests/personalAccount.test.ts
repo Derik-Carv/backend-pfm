@@ -608,6 +608,84 @@ describe("Personal CPF Accounts & Document Validation", () => {
         expect(Array.isArray(bizStatuses.json().status)).toBe(true);
     });
 
+    it("configures company contact and PIX settings securely with CNPJ enforcement and blocks PIX on personal CPF", async () => {
+        const settingsRemoteIp = "198.51.100.241";
+        // Save email, phone and PIX with type='cnpj': backend must force pixKey === company CNPJ
+        const saveCnpjPix = await app.inject({
+            method: "PATCH",
+            url: "/companies/me/settings",
+            remoteAddress: settingsRemoteIp,
+            headers: { Authorization: `Bearer ${businessToken}` },
+            payload: {
+                email: "Fiscal@EmpresaTest.COM",
+                phone: "(11) 98765-4321",
+                pixKeyType: "cnpj",
+                pixKey: "99999999000199",
+                pixBankName: "Banco Inter",
+            },
+        });
+        expect(saveCnpjPix.statusCode).toBe(200);
+        const updatedBiz = saveCnpjPix.json().company;
+        expect(updatedBiz.email).toBe("fiscal@empresatest.com");
+        expect(updatedBiz.phone).toBe("(11) 98765-4321");
+        expect(updatedBiz.pixKeyType).toBe("cnpj");
+        expect(updatedBiz.pixKey).toBe(businessCnpj);
+        expect(updatedBiz.pixBankName).toBe("Banco Inter");
+
+        // Rejects phishing URL in bank name and invalid EVP key
+        const badBank = await app.inject({
+            method: "PATCH",
+            url: "/companies/me/settings",
+            remoteAddress: settingsRemoteIp,
+            headers: { Authorization: `Bearer ${businessToken}` },
+            payload: {
+                pixKeyType: "cnpj",
+                pixBankName: "https://golpe.example.com",
+            },
+        });
+        expect(badBank.statusCode).toBe(400);
+
+        const badEvp = await app.inject({
+            method: "PATCH",
+            url: "/companies/me/settings",
+            remoteAddress: settingsRemoteIp,
+            headers: { Authorization: `Bearer ${businessToken}` },
+            payload: {
+                pixKeyType: "evp",
+                pixKey: "nao-eh-uuid-valido",
+            },
+        });
+        expect(badEvp.statusCode).toBe(400);
+
+        // Clears PIX cleanly with pixKeyType: null
+        const clearPix = await app.inject({
+            method: "PATCH",
+            url: "/companies/me/settings",
+            remoteAddress: settingsRemoteIp,
+            headers: { Authorization: `Bearer ${businessToken}` },
+            payload: {
+                pixKeyType: null,
+            },
+        });
+        expect(clearPix.statusCode).toBe(200);
+        expect(clearPix.json().company.pixKeyType).toBeNull();
+        expect(clearPix.json().company.pixKey).toBeNull();
+        expect(clearPix.json().company.pixBankName).toBeNull();
+
+        // Rejects PIX setup on Personal (CPF) workspace
+        const personalPixBlocked = await app.inject({
+            method: "PATCH",
+            url: "/companies/me/settings",
+            remoteAddress: settingsRemoteIp,
+            headers: { Authorization: `Bearer ${personalToken}` },
+            payload: {
+                pixKeyType: "email",
+                pixKey: personalEmail,
+            },
+        });
+        expect(personalPixBlocked.statusCode).toBe(400);
+    });
+
     it("auto-generates cost center and category codes by default and allows manual codes only when admin enables", async () => {
         // Default: manual code blocked (403)
         const blockedCc = await app.inject({

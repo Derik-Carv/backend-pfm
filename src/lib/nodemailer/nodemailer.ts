@@ -16,26 +16,98 @@ export function sanitizeHeaderValue(value: string, stripQuotes = false): string 
     return stripQuotes ? cleaned.replace(/"/g, "") : cleaned;
 }
 
-type NfInfo = {
+export type NfPixKeyType = "cnpj" | "email" | "phone" | "evp";
+
+export type NfInfo = {
     numberNf: string;
     value: string;
     emissionDate: string;
     acessKey: string;
     clientName: string;
-    details?: string;
     destinationEmail: string;
     attachmentPath: string;
     companySender?: {
+        registeredCompanyName: string;
         tradeName: string;
+        cnpj: string;
         phone?: string | null;
         email?: string | null;
     };
     pixInfo?: {
         receiver: string;
+        cnpj: string;
+        keyType: NfPixKeyType;
         key: string;
-        bankName?: string;
+        bankName?: string | null;
     };
 };
+
+export function formatCurrencyBrl(rawValue: string | number): string {
+    const num = Number(String(rawValue ?? "").replace(",", "."));
+    if (!Number.isFinite(num)) {
+        return `R$ ${String(rawValue ?? "")}`;
+    }
+    return new Intl.NumberFormat("pt-BR", {
+        style: "currency",
+        currency: "BRL",
+    }).format(num);
+}
+
+export function formatDateBr(rawDate: string): string {
+    const trimmed = String(rawDate ?? "").trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+    if (!match) return trimmed;
+    return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function formatCnpjBr(rawCnpj: string): string {
+    const digits = String(rawCnpj ?? "").replace(/\D/g, "");
+    if (digits.length !== 14) return rawCnpj;
+    return digits.replace(
+        /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
+        "$1.$2.$3/$4-$5",
+    );
+}
+
+export function pixKeyTypeLabel(keyType: NfPixKeyType): string {
+    switch (keyType) {
+        case "cnpj":
+            return "CNPJ";
+        case "email":
+            return "E-mail";
+        case "phone":
+            return "Telefone";
+        case "evp":
+            return "Chave Aleatória (EVP)";
+    }
+}
+
+export function formatPixKeyDisplay(
+    keyType: NfPixKeyType,
+    rawKey: string,
+): string {
+    if (keyType === "cnpj") {
+        return formatCnpjBr(rawKey);
+    }
+    if (keyType === "phone") {
+        const digits = String(rawKey ?? "").replace(/\D/g, "");
+        if (digits.length === 13 && digits.startsWith("55")) {
+            const local = digits.slice(2);
+            return local.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
+        }
+        if (digits.length === 12 && digits.startsWith("55")) {
+            const local = digits.slice(2);
+            return local.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3");
+        }
+        if (digits.length === 11) {
+            return digits.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
+        }
+        if (digits.length === 10) {
+            return digits.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3");
+        }
+    }
+    return rawKey;
+}
 
 const hostSmtp = process.env.SMTP_HOST;
 const portSmtp = process.env.SMTP_PORT;
@@ -198,6 +270,174 @@ export async function sendCompanyRequestDecisionEmail(params: {
     }
 }
 
+export function buildNfEmailContent(nfData: NfInfo) {
+    const rawTradeName = nfData.companySender?.tradeName || name || "PFM";
+    const rawRegisteredName =
+        nfData.companySender?.registeredCompanyName || rawTradeName;
+    const rawCnpj = nfData.companySender?.cnpj || "";
+    const formattedCnpj = rawCnpj ? formatCnpjBr(rawCnpj) : "";
+
+    const senderHeaderName = sanitizeHeaderValue(rawTradeName, true);
+    const from = `"${senderHeaderName}" <${authUserSmtp.user ?? ""}>`;
+    const replyTo = nfData.companySender?.email
+        ? sanitizeHeaderValue(nfData.companySender.email)
+        : undefined;
+    const subject = sanitizeHeaderValue(
+        `Nota Fiscal Eletrônica Nº ${nfData.numberNf} – ${rawTradeName}`,
+    );
+
+    const attachmentFilename = sanitizeHeaderValue(
+        `Nota_Fiscal_${nfData.numberNf}.pdf`,
+        true,
+    ).replace(/[/\\]/g, "_");
+
+    const formattedValue = formatCurrencyBrl(nfData.value);
+    const formattedEmissionDate = formatDateBr(nfData.emissionDate);
+
+    const senderNameHtml = escapeHtml(rawTradeName);
+    const registeredNameHtml = escapeHtml(rawRegisteredName);
+    const cnpjHtml = escapeHtml(formattedCnpj);
+    const phoneHtml = escapeHtml(nfData.companySender?.phone || "");
+    const emailHtml = escapeHtml(nfData.companySender?.email || "");
+    const safeClientNameHtml = escapeHtml(nfData.clientName);
+    const safeNumberNfHtml = escapeHtml(nfData.numberNf);
+    const safeValueHtml = escapeHtml(formattedValue);
+    const safeEmissionDateHtml = escapeHtml(formattedEmissionDate);
+    const safeAccessKeyHtml = escapeHtml(nfData.acessKey);
+    const safeSmtpUserHtml = escapeHtml(authUserSmtp.user ?? "");
+
+    const contactLinesHtml: string[] = [];
+    const contactLinesText: string[] = [];
+    if (nfData.companySender?.phone) {
+        contactLinesHtml.push(
+            `<p style="margin: 2px 0 0 0; color: #4a5568; font-size: 13px;">Telefone: ${phoneHtml}</p>`,
+        );
+        contactLinesText.push(`Telefone: ${nfData.companySender.phone}`);
+    }
+    if (nfData.companySender?.email) {
+        contactLinesHtml.push(
+            `<p style="margin: 2px 0 0 0; color: #4a5568; font-size: 13px;">E-mail: ${emailHtml}</p>`,
+        );
+        contactLinesText.push(`E-mail: ${nfData.companySender.email}`);
+    }
+
+    let pixSectionHtml = "";
+    let pixSectionText = "";
+    if (nfData.pixInfo) {
+        const pixCnpjFormatted = formatCnpjBr(nfData.pixInfo.cnpj);
+        const pixTypeText = pixKeyTypeLabel(nfData.pixInfo.keyType);
+        const pixKeyDisplay = formatPixKeyDisplay(
+            nfData.pixInfo.keyType,
+            nfData.pixInfo.key,
+        );
+        const bankLineHtml = nfData.pixInfo.bankName
+            ? `<li style="margin-bottom: 6px;"><strong>Banco:</strong> ${escapeHtml(nfData.pixInfo.bankName)}</li>`
+            : "";
+        const bankLineText = nfData.pixInfo.bankName
+            ? `\n- Banco: ${nfData.pixInfo.bankName}`
+            : "";
+
+        pixSectionHtml = `
+                    <div style="margin: 0 0 24px 0; padding: 14px 16px; background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px;">
+                        <p style="margin: 0 0 10px 0; font-weight: bold; color: #1a202c;">
+                            Dados para Pagamento (PIX):
+                        </p>
+                        <ul style="margin: 0 0 10px 0; padding-left: 20px;">
+                            <li style="margin-bottom: 6px;"><strong>Favorecido:</strong> ${escapeHtml(nfData.pixInfo.receiver)}</li>
+                            <li style="margin-bottom: 6px;"><strong>CNPJ:</strong> ${escapeHtml(pixCnpjFormatted)}</li>
+                            <li style="margin-bottom: 6px;"><strong>Chave PIX (${escapeHtml(pixTypeText)}):</strong> ${escapeHtml(pixKeyDisplay)}</li>
+                            ${bankLineHtml}
+                        </ul>
+                        <p style="margin: 0; font-size: 12px; color: #4a5568;">
+                            <strong>Aviso de segurança:</strong> antes de efetuar o pagamento, confirme se o favorecido e o CNPJ conferem com a Nota Fiscal em anexo.
+                        </p>
+                    </div>
+              `;
+        pixSectionText = `\nDados para Pagamento (PIX):\n- Favorecido: ${nfData.pixInfo.receiver}\n- CNPJ: ${pixCnpjFormatted}\n- Chave PIX (${pixTypeText}): ${pixKeyDisplay}${bankLineText}\nAviso de segurança: antes de efetuar o pagamento, confirme se o favorecido e o CNPJ conferem com a Nota Fiscal em anexo.\n`;
+    }
+
+    const issuerSummaryHtml = formattedCnpj
+        ? `<li style="margin-bottom: 6px;"><strong>Empresa Emissora:</strong> ${registeredNameHtml} (CNPJ ${cnpjHtml})</li>`
+        : `<li style="margin-bottom: 6px;"><strong>Empresa Emissora:</strong> ${registeredNameHtml}</li>`;
+    const issuerIntroHtml = formattedCnpj
+        ? `emitida por <strong>${senderNameHtml}</strong> (${registeredNameHtml}, CNPJ ${cnpjHtml}), referente aos serviços prestados`
+        : `emitida por <strong>${senderNameHtml}</strong>, referente aos serviços prestados`;
+
+    const issuerSummaryText = formattedCnpj
+        ? `${rawRegisteredName} (CNPJ ${formattedCnpj})`
+        : rawRegisteredName;
+    const issuerIntroText = formattedCnpj
+        ? `emitida por ${rawTradeName} (${rawRegisteredName}, CNPJ ${formattedCnpj}), referente aos serviços prestados`
+        : `emitida por ${rawTradeName}, referente aos serviços prestados`;
+
+    const text = [
+        `Prezado(a) ${nfData.clientName},`,
+        "",
+        `Segue em anexo a Nota Fiscal eletrônica Nº ${nfData.numberNf}, ${issuerIntroText}.`,
+        "",
+        "Resumo da Nota Fiscal:",
+        `- Nº da Nota: ${nfData.numberNf}`,
+        `- Empresa Emissora: ${issuerSummaryText}`,
+        `- Valor: ${formattedValue}`,
+        `- Data de Emissão: ${formattedEmissionDate}`,
+        `- Chave de Acesso: ${nfData.acessKey}`,
+        pixSectionText,
+        `Este é um e-mail automático enviado por ${authUserSmtp.user ?? ""} em nome de ${rawTradeName}${formattedCnpj ? ` (CNPJ ${formattedCnpj})` : ""}.`,
+        "",
+        "Atenciosamente,",
+        rawTradeName,
+        rawRegisteredName !== rawTradeName ? rawRegisteredName : "",
+        ...contactLinesText,
+    ]
+        .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
+        .join("\n");
+
+    const html = `
+                <body style="margin: 0; padding: 20px; font-family: Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.6; color: #2d3748; background-color: #ffffff;">
+                    <p style="margin: 0 0 16px 0;">
+                        Prezado(a) <strong>${safeClientNameHtml}</strong>,
+                    </p>
+                    <p style="margin: 0 0 20px 0;">
+                        Segue em anexo a Nota Fiscal eletrônica Nº <strong>${safeNumberNfHtml}</strong>, ${issuerIntroHtml}.
+                    </p>
+                    <p style="margin: 0 0 10px 0; font-weight: bold; color: #1a202c;">
+                        Resumo da Nota Fiscal:
+                    </p>
+                    <ul style="margin: 0 0 24px 0; padding-left: 24px;">
+                        <li style="margin-bottom: 6px;"><strong>Nº da Nota:</strong> ${safeNumberNfHtml}</li>
+                        ${issuerSummaryHtml}
+                        <li style="margin-bottom: 6px;"><strong>Valor:</strong> ${safeValueHtml}</li>
+                        <li style="margin-bottom: 6px;"><strong>Data de Emissão:</strong> ${safeEmissionDateHtml}</li>
+                        <li style="margin-bottom: 6px;">
+                        <strong>Chave de Acesso:</strong><br>
+                        <span style="font-family: monospace, Courier New; word-break: break-all; color: #4a5568;">${safeAccessKeyHtml}</span>
+                        </li>
+                    </ul>
+                    ${pixSectionHtml}
+                    <p style="margin: 0 0 24px 0; color: #4a5568; font-size: 13px;">
+                        Este é um e-mail automático enviado por ${safeSmtpUserHtml} em nome de <strong>${senderNameHtml}</strong>${formattedCnpj ? ` (CNPJ ${cnpjHtml})` : ""}.
+                    </p>
+                    <p style="margin: 0 0 6px 0;">
+                        Atenciosamente,
+                    </p>
+                    <p style="margin: 0 0 2px 0; font-weight: bold; color: #1a202c;">
+                        ${senderNameHtml}
+                    </p>
+                    ${rawRegisteredName !== rawTradeName ? `<p style="margin: 0 0 4px 0; color: #4a5568; font-size: 13px;">${registeredNameHtml}</p>` : ""}
+                    ${contactLinesHtml.join("\n                    ")}
+                </body>
+            `;
+
+    return {
+        from,
+        replyTo,
+        subject,
+        text,
+        html,
+        attachmentFilename,
+    };
+}
+
 export async function sendEmailNf(nfData: NfInfo) {
     ensureSmtpConfigured();
 
@@ -212,87 +452,23 @@ export async function sendEmailNf(nfData: NfInfo) {
         throw new Error("INVALID_ARCHIVE_PATH");
     }
 
-    const rawSenderName = nfData.companySender?.tradeName || name || "PFM";
-    const senderHeaderName = sanitizeHeaderValue(rawSenderName, true);
-    const senderNameHtml = escapeHtml(rawSenderName);
-    const senderContactHtml = escapeHtml(
-        nfData.companySender?.phone || nfData.companySender?.email || "",
-    );
-    const safeClientNameHtml = escapeHtml(nfData.clientName);
-    const safeNumberNfHtml = escapeHtml(nfData.numberNf);
-    const safeDetailsHtml = escapeHtml(
-        nfData.details || "cobrança de serviços prestados",
-    );
-    const safeValueHtml = escapeHtml(nfData.value);
-    const safeEmissionDateHtml = escapeHtml(nfData.emissionDate);
-    const safeAccessKeyHtml = escapeHtml(nfData.acessKey);
-    const safeSmtpUserHtml = escapeHtml(authUserSmtp.user ?? "");
-
-    const pixSection = nfData.pixInfo
-        ? `
-                    <p style="margin: 0 0 10px 0; font-weight: bold; color: #1a202c;">
-                        Dados para Pagamento (PIX):
-                    </p>
-                    <ul style="margin: 0 0 24px 0; padding-left: 24px;">
-                        <li style="margin-bottom: 6px;"><strong>Favorecido:</strong> ${escapeHtml(nfData.pixInfo.receiver)}</li>
-                        <li style="margin-bottom: 6px;"><strong>Chave PIX (CNPJ):</strong> ${escapeHtml(nfData.pixInfo.key)}</li>
-                        ${nfData.pixInfo.bankName ? `<li style="margin-bottom: 6px;"><strong>Banco:</strong> ${escapeHtml(nfData.pixInfo.bankName)}</li>` : ""}
-                    </ul>
-              `
-        : "";
-
-    const attachmentFilename = sanitizeHeaderValue(
-        `Nota_Fiscal_${nfData.numberNf}.pdf`,
-        true,
-    ).replace(/[/\\]/g, "_");
+    const emailContent = buildNfEmailContent(nfData);
 
     try {
         // Multi-tenant LGPD: nunca enviar BCC global entre empresas nem expor dados bancários de outro tenant
         return await transport.sendMail({
-            from: `"${senderHeaderName}" <${authUserSmtp.user}>`,
+            from: emailContent.from,
             to: sanitizeHeaderValue(nfData.destinationEmail),
-            subject: sanitizeHeaderValue(
-                `Nota Fiscal Eletrônica Nº ${nfData.numberNf} – ${nfData.clientName}`,
-            ),
+            ...(emailContent.replyTo ? { replyTo: emailContent.replyTo } : {}),
+            subject: emailContent.subject,
+            text: emailContent.text,
+            html: emailContent.html,
             attachments: [
                 {
-                    filename: attachmentFilename,
+                    filename: emailContent.attachmentFilename,
                     path: safeAttachmentPath,
                 },
             ],
-            html: `
-                <body style="margin: 0; padding: 20px; font-family: Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.6; color: #2d3748; background-color: #ffffff;">
-                    <p style="margin: 0 0 16px 0;">
-                        Prezado(a) <strong>${safeClientNameHtml}</strong>,
-                    </p>
-                    <p style="margin: 0 0 20px 0;">
-                        Segue em anexo a Nota Fiscal eletrônica Nº ${safeNumberNfHtml}, referente à ${safeDetailsHtml}.
-                    </p>
-                    <p style="margin: 0 0 10px 0; font-weight: bold; color: #1a202c;">
-                        Resumo da Nota Fiscal:
-                    </p>
-                    <ul style="margin: 0 0 24px 0; padding-left: 24px;">
-                        <li style="margin-bottom: 6px;"><strong>Nº da Nota:</strong> ${safeNumberNfHtml}</li>
-                        <li style="margin-bottom: 6px;"><strong>Valor:</strong> R$ ${safeValueHtml}</li>
-                        <li style="margin-bottom: 6px;"><strong>Data de Emissão:</strong> ${safeEmissionDateHtml}</li>
-                        <li style="margin-bottom: 6px;">
-                        <strong>Chave de Acesso:</strong><br>
-                        <span style="font-family: monospace, Courier New; word-break: break-all; color: #4a5568;">${safeAccessKeyHtml}</span>
-                        </li>
-                    </ul>
-                    ${pixSection}
-                    <p style="margin: 0 0 24px 0; color: #4a5568;">
-                        Este é um e-mail automático enviado por <a href="mailto:${safeSmtpUserHtml}" style="color: #3182ce; text-decoration: none;">${safeSmtpUserHtml}</a> em nome de <strong>${senderNameHtml}</strong>.
-                    </p>
-                    <p style="margin: 0 0 8px 0;">
-                        Atenciosamente,
-                    </p>
-                    <p style="margin: 0 0 4px 0; font-weight: bold; color: #1a202c;">
-                        ${senderNameHtml}
-                    </p>
-                    ${senderContactHtml ? `<p style="margin: 0; color: #4a5568;">${senderContactHtml}</p>` : ""}
-                </body>
-            `,
         });
     } catch (error) {
         throw new Error("EMAIL_SEND_FAILED", { cause: error });

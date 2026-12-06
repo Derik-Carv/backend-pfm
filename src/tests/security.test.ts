@@ -6,10 +6,17 @@ import {
     resolveSafeArchivePath,
 } from "@/lib/archivePath";
 import { sanitizeLegalControllerDocument } from "@/lib/lgpd/legal.constants";
-import { escapeHtml, sanitizeHeaderValue } from "@/lib/nodemailer/nodemailer";
+import {
+    buildNfEmailContent,
+    escapeHtml,
+    sanitizeHeaderValue,
+} from "@/lib/nodemailer/nodemailer";
 import { hasTenantAccess, isValidUuid } from "@/lib/tenant";
 import { assertValidPdfBuffer } from "@/router/private/NF/create/createNf.pdf";
-import { nfCreateBaseSchema } from "@/router/private/NF/nf.schemas";
+import {
+    nfCreateBaseSchema,
+    sendEmailNfSchema,
+} from "@/router/private/NF/nf.schemas";
 import { createClientSchema } from "@/router/private/client/client.schemas";
 import { createCompanyUserBodySchema } from "@/router/private/companies/companies.schemas";
 import { serviceCreateBaseSchema } from "@/router/private/service/myServicesList.schemas";
@@ -209,5 +216,89 @@ describe("Client Schema & Personal Workspace Effective Role", () => {
             cpf: "12345",
         });
         expect(invalidCpfParsed.success).toBe(false);
+    });
+});
+
+describe("Anti-Phishing NF Email Schema & Template Builder", () => {
+    it("strips user-injected details/clientName/value fields from sendEmailNfSchema", () => {
+        const parsed = sendEmailNfSchema.parse({
+            nfId: VALID_COMPANY_UUID,
+            destinationEmail: "cliente@empresa.com",
+            details: "Pague urgente neste link https://phishing.test",
+            value: "0.01",
+            clientName: "Texto Falso",
+        });
+
+        expect(parsed).toEqual({
+            nfId: VALID_COMPANY_UUID,
+            destinationEmail: "cliente@empresa.com",
+        });
+        expect("details" in parsed).toBe(false);
+        expect("value" in parsed).toBe(false);
+        expect("clientName" in parsed).toBe(false);
+    });
+
+    it("formats BRL value, BR date, CNPJ, replyTo, footer contacts, and PIX anti-fraud warning", () => {
+        const built = buildNfEmailContent({
+            numberNf: "15",
+            value: "2200.00",
+            emissionDate: "2026-12-05",
+            acessKey: "35261212345678000195550010000000151000000150",
+            clientName: "Cliente <Script> LTDA",
+            destinationEmail: "financeiro@cliente.com",
+            attachmentPath: "archives/example.pdf",
+            companySender: {
+                registeredCompanyName: "Francisco & Carvalho Serviços LTDA",
+                tradeName: 'Francisco "Carvalho"',
+                cnpj: "19580567000102",
+                phone: "(11) 99999-1234",
+                email: "contato@emissora.com\r\nBcc: attacker@evil.com",
+            },
+            pixInfo: {
+                receiver: "Francisco & Carvalho Serviços LTDA",
+                cnpj: "19580567000102",
+                keyType: "cnpj",
+                key: "19580567000102",
+                bankName: "Banco Inter",
+            },
+        });
+
+        expect(built.replyTo).toBe("contato@emissora.com Bcc: attacker@evil.com");
+        expect(built.replyTo).not.toContain("\r");
+        expect(built.replyTo).not.toContain("\n");
+        expect(built.subject).toBe(
+            'Nota Fiscal Eletrônica Nº 15 – Francisco "Carvalho"',
+        );
+        expect(built.html).toContain("Cliente &lt;Script&gt; LTDA");
+        expect(built.html).toContain("R$\u00a02.200,00");
+        expect(built.html).toContain("05/12/2026");
+        expect(built.html).toContain("19.580.567/0001-02");
+        expect(built.html).toContain("Telefone: (11) 99999-1234");
+        expect(built.html).toContain("E-mail: contato@emissora.com");
+        expect(built.html).toContain("Dados para Pagamento (PIX):");
+        expect(built.html).toContain("Chave PIX (CNPJ):");
+        expect(built.html).toContain("Banco Inter");
+        expect(built.html).toContain("Aviso de segurança:");
+        expect(built.text).toContain("Dados para Pagamento (PIX):");
+        expect(built.text).toContain("05/12/2026");
+
+        const withoutPix = buildNfEmailContent({
+            numberNf: "16",
+            value: "500.5",
+            emissionDate: "2026-12-06",
+            acessKey: "35261212345678000195550010000000161000000160",
+            clientName: "Cliente B",
+            destinationEmail: "b@cliente.com",
+            attachmentPath: "archives/example2.pdf",
+            companySender: {
+                registeredCompanyName: "Empresa B LTDA",
+                tradeName: "Empresa B",
+                cnpj: "19580567000102",
+            },
+        });
+
+        expect(withoutPix.replyTo).toBeUndefined();
+        expect(withoutPix.html).not.toContain("Dados para Pagamento (PIX):");
+        expect(withoutPix.text).not.toContain("Dados para Pagamento (PIX):");
     });
 });
