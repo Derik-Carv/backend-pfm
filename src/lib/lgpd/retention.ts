@@ -1,7 +1,8 @@
-import { and, inArray, isNotNull, lt, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, ne, or } from "drizzle-orm";
 import { db } from "@/database/index";
 import {
     auditLogs,
+    companies,
     companyRegistrationRequests,
     emailVerificationCodes,
     financialIdempotencyKeys,
@@ -87,6 +88,30 @@ export async function runLgpdRetentionCleanup() {
                 .returning({ id: financialIdempotencyKeys.id }),
         ]);
 
+    // 5. Garante eliminação de credenciais SMTP em empresas já desativadas (LGPD Art. 16)
+    const scrubbedInactiveSmtp = await db
+        .update(companies)
+        .set({
+            smtpProvider: null,
+            smtpUser: null,
+            smtpPassEncrypted: null,
+            smtpPassIv: null,
+            smtpPassTag: null,
+            smtpKeyId: null,
+            smtpUpdatedAt: null,
+        })
+        .where(
+            and(
+                eq(companies.active, false),
+                or(
+                    isNotNull(companies.smtpPassEncrypted),
+                    isNotNull(companies.smtpUser),
+                    isNotNull(companies.smtpProvider),
+                ),
+            ),
+        )
+        .returning({ id: companies.id });
+
     return {
         deletedOtpCodes: deletedOtp.length,
         scrubbedRequestHashes: scrubbedRequests.length,
@@ -94,6 +119,7 @@ export async function runLgpdRetentionCleanup() {
         deletedExpiredAuditLogs: deletedAuditLogs.length,
         deletedExpiredIncidents: deletedIncidents.length,
         deletedExpiredIdempotencyKeys: deletedIdempotencyKeys.length,
+        scrubbedInactiveCompanySmtp: scrubbedInactiveSmtp.length,
     };
 }
 

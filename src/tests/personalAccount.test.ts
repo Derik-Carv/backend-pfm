@@ -21,7 +21,9 @@ import {
     users,
 } from "@/database/schema/schema";
 import { EmailVerificationCodesRepository } from "@/database/tables/emailVerificationCodes/emailVerificationCodes.repository";
+import { decryptSecret } from "@/lib/crypto/secrets";
 import { hashPassword } from "@/lib/hash";
+import { runLgpdRetentionCleanup } from "@/lib/lgpd/retention";
 import { maskCpf } from "@/lib/lgpd/legal.constants";
 import { JWT_EXPIRES_IN_SECONDS, jwtTokenGenerate } from "@/lib/jwt/jwt";
 import {
@@ -77,6 +79,7 @@ describe("Personal CPF Accounts & Document Validation", () => {
     const otherValidCpf = makeValidCpf(`52${suffix}`);
     const businessCnpj = makeValidCnpj(`31${suffix}001`);
     const businessAdminCpf = makeValidCpf(`63${suffix}`);
+    const businessPassword = `BizPass!${suffix}Aa`;
 
     let personalCompanyId = "";
     let personalUserId = "";
@@ -115,6 +118,7 @@ describe("Personal CPF Accounts & Document Validation", () => {
             .returning();
         businessCompanyId = bizComp.id;
 
+        const businessPasswordHash = await hashPassword(businessPassword);
         const [bizUser] = await db
             .insert(users)
             .values({
@@ -124,7 +128,7 @@ describe("Personal CPF Accounts & Document Validation", () => {
                 username: `biz.admin.${suffix}`,
                 email: `biz.${suffix}@example.test`,
                 emailVerified: true,
-                password: "not-used-in-jwt-test",
+                password: businessPasswordHash,
                 roleId: companyAdminRole.id,
                 primaryCompanyId: businessCompanyId,
                 cpf: businessAdminCpf,
@@ -684,6 +688,189 @@ describe("Personal CPF Accounts & Document Validation", () => {
             },
         });
         expect(personalPixBlocked.statusCode).toBe(400);
+    });
+
+    it("stores company SMTP encrypted at rest, never exposes secrets in APIs, and erases on DELETE or retention", async () => {
+        const smtpRemoteIp = "198.51.100.242";
+        const prevKey = process.env.SMTP_ENCRYPTION_KEY;
+        const prevKeyId = process.env.SMTP_ENCRYPTION_KEY_ID;
+        process.env.SMTP_ENCRYPTION_KEY =
+            prevKey ||
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        process.env.SMTP_ENCRYPTION_KEY_ID = prevKeyId || "v1";
+
+        let inactiveCompanyId = "";
+        try {
+            // Wrong currentPassword -> 403
+            const badPwd = await app.inject({
+                method: "PUT",
+                url: "/companies/me/smtp",
+                remoteAddress: smtpRemoteIp,
+                headers: { Authorization: `Bearer ${businessToken}` },
+                payload: {
+                    provider: "hostinger",
+                    smtpUser: "cobranca@empresatest.com",
+                    smtpPassword: "AppPassword!123",
+                    currentPassword: "WrongPassword!999",
+                    acceptDedicatedAccountNotice: true,
+                },
+            });
+            expect(badPwd.statusCode).toBe(403);
+
+            // Personal CPF account cannot configure custom SMTP -> 400
+            const personalSmtpBlocked = await app.inject({
+                method: "PUT",
+                url: "/companies/me/smtp",
+                remoteAddress: smtpRemoteIp,
+                headers: { Authorization: `Bearer ${personalToken}` },
+                payload: {
+                    provider: "hostinger",
+                    smtpUser: "cobranca@pessoal.com",
+                    smtpPassword: "AppPassword!123",
+                    currentPassword: personalPassword,
+                    acceptDedicatedAccountNotice: true,
+                },
+            });
+            expect(personalSmtpBlocked.statusCode).toBe(400);
+
+            // Unknown provider (anti-SSRF catalog) -> 400
+            const unknownProvider = await app.inject({
+                method: "PUT",
+                url: "/companies/me/smtp",
+                remoteAddress: smtpRemoteIp,
+                headers: { Authorization: `Bearer ${businessToken}` },
+                payload: {
+                    provider: "127.0.0.1",
+                    smtpUser: "cobranca@empresatest.com",
+                    smtpPassword: "AppPassword!123",
+                    currentPassword: businessPassword,
+                    acceptDedicatedAccountNotice: true,
+                },
+            });
+            expect(unknownProvider.statusCode).toBe(400);
+
+            // Valid save encrypts password with AES-256-GCM and omits ciphertext from response
+            const saveSmtp = await app.inject({
+                method: "PUT",
+                url: "/companies/me/smtp",
+                remoteAddress: smtpRemoteIp,
+                headers: { Authorization: `Bearer ${businessToken}` },
+                payload: {
+                    provider: "hostinger",
+                    smtpUser: "Cobranca@EmpresaTest.COM",
+                    smtpPassword: "AppPassword!123",
+                    currentPassword: businessPassword,
+                    acceptDedicatedAccountNotice: true,
+                },
+            });
+            expect(saveSmtp.statusCode).toBe(200);
+            const saveJson = saveSmtp.json();
+            expect(saveJson.company.smtpConfigured).toBe(true);
+            expect(saveJson.company.smtpProvider).toBe("hostinger");
+            expect(saveJson.company.smtpUser).toBe("cobranca@empresatest.com");
+            expect("smtpPassEncrypted" in saveJson.company).toBe(false);
+            expect("smtpPassIv" in saveJson.company).toBe(false);
+            expect("smtpPassTag" in saveJson.company).toBe(false);
+            expect(JSON.stringify(saveJson)).not.toContain("AppPassword!123");
+
+            // Database stores ciphertext (never plaintext) decryptable with company AAD
+            const [dbComp] = await db
+                .select()
+                .from(companies)
+                .where(eq(companies.id, businessCompanyId))
+                .limit(1);
+            expect(dbComp.smtpPassEncrypted).toBeTruthy();
+            expect(dbComp.smtpPassEncrypted).not.toContain("AppPassword!123");
+            expect(
+                decryptSecret(
+                    {
+                        encrypted: dbComp.smtpPassEncrypted!,
+                        iv: dbComp.smtpPassIv!,
+                        tag: dbComp.smtpPassTag!,
+                        keyId: dbComp.smtpKeyId,
+                    },
+                    `${businessCompanyId}:smtp_pass`,
+                ),
+            ).toBe("AppPassword!123");
+
+            // GET /companies/me exposes only safe metadata
+            const meRes = await app.inject({
+                method: "GET",
+                url: "/companies/me",
+                remoteAddress: smtpRemoteIp,
+                headers: { Authorization: `Bearer ${businessToken}` },
+            });
+            expect(meRes.statusCode).toBe(200);
+            const meBiz = meRes.json().companies.find(
+                (c: { id: string }) => c.id === businessCompanyId,
+            );
+            expect(meBiz.smtpConfigured).toBe(true);
+            expect(meBiz.smtpProvider).toBe("hostinger");
+            expect(meBiz.smtpUser).toBe("cobranca@empresatest.com");
+            expect("smtpPassEncrypted" in meBiz).toBe(false);
+
+            // DELETE /companies/me/smtp immediately erases credentials (LGPD Art. 18)
+            const deleteRes = await app.inject({
+                method: "DELETE",
+                url: "/companies/me/smtp",
+                remoteAddress: smtpRemoteIp,
+                headers: { Authorization: `Bearer ${businessToken}` },
+            });
+            expect(deleteRes.statusCode).toBe(200);
+            expect(deleteRes.json().company.smtpConfigured).toBe(false);
+            expect(deleteRes.json().company.smtpProvider).toBeNull();
+            expect(deleteRes.json().company.smtpUser).toBeNull();
+
+            const [clearedDbComp] = await db
+                .select()
+                .from(companies)
+                .where(eq(companies.id, businessCompanyId))
+                .limit(1);
+            expect(clearedDbComp.smtpProvider).toBeNull();
+            expect(clearedDbComp.smtpUser).toBeNull();
+            expect(clearedDbComp.smtpPassEncrypted).toBeNull();
+            expect(clearedDbComp.smtpPassIv).toBeNull();
+            expect(clearedDbComp.smtpPassTag).toBeNull();
+
+            // Retention cleanup scrubs residual SMTP secrets on inactive companies
+            const [inactiveComp] = await db
+                .insert(companies)
+                .values({
+                    registeredCompanyName: `Inactive SMTP ${suffix} LTDA`,
+                    tradeName: `Inactive SMTP ${suffix}`,
+                    cnpj: makeValidCnpj(`39${suffix}001`),
+                    accountType: "business",
+                    active: false,
+                    smtpProvider: "gmail",
+                    smtpUser: "old@gmail.com",
+                    smtpPassEncrypted: "cipher",
+                    smtpPassIv: "iv",
+                    smtpPassTag: "tag",
+                    smtpKeyId: "v1",
+                })
+                .returning();
+            inactiveCompanyId = inactiveComp.id;
+
+            const retentionStats = await runLgpdRetentionCleanup();
+            expect(retentionStats.scrubbedInactiveCompanySmtp).toBeGreaterThanOrEqual(1);
+
+            const [scrubbedInactive] = await db
+                .select()
+                .from(companies)
+                .where(eq(companies.id, inactiveCompanyId))
+                .limit(1);
+            expect(scrubbedInactive.smtpProvider).toBeNull();
+            expect(scrubbedInactive.smtpUser).toBeNull();
+            expect(scrubbedInactive.smtpPassEncrypted).toBeNull();
+        } finally {
+            if (inactiveCompanyId) {
+                await db.delete(companies).where(eq(companies.id, inactiveCompanyId));
+            }
+            if (prevKey !== undefined) process.env.SMTP_ENCRYPTION_KEY = prevKey;
+            else delete process.env.SMTP_ENCRYPTION_KEY;
+            if (prevKeyId !== undefined) process.env.SMTP_ENCRYPTION_KEY_ID = prevKeyId;
+            else delete process.env.SMTP_ENCRYPTION_KEY_ID;
+        }
     });
 
     it("auto-generates cost center and category codes by default and allows manual codes only when admin enables", async () => {

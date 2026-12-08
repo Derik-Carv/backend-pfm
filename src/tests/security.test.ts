@@ -5,12 +5,18 @@ import {
     buildSafeNfArchivePath,
     resolveSafeArchivePath,
 } from "@/lib/archivePath";
+import { sharedRedact } from "@/config/logger";
+import { decryptSecret, encryptSecret } from "@/lib/crypto/secrets";
 import { sanitizeLegalControllerDocument } from "@/lib/lgpd/legal.constants";
 import {
     buildNfEmailContent,
     escapeHtml,
     sanitizeHeaderValue,
 } from "@/lib/nodemailer/nodemailer";
+import {
+    createCompanySmtpTransport,
+    SMTP_PROVIDER_IDS,
+} from "@/lib/nodemailer/smtpProviders";
 import { hasTenantAccess, isValidUuid } from "@/lib/tenant";
 import { assertValidPdfBuffer } from "@/router/private/NF/create/createNf.pdf";
 import {
@@ -300,5 +306,109 @@ describe("Anti-Phishing NF Email Schema & Template Builder", () => {
         expect(withoutPix.replyTo).toBeUndefined();
         expect(withoutPix.html).not.toContain("Dados para Pagamento (PIX):");
         expect(withoutPix.text).not.toContain("Dados para Pagamento (PIX):");
+
+        const withCustomSmtp = buildNfEmailContent({
+            numberNf: "17",
+            value: "1500.00",
+            emissionDate: "2026-12-08",
+            acessKey: "35261212345678000195550010000000171000000170",
+            clientName: "Cliente C",
+            destinationEmail: "c@cliente.com",
+            attachmentPath: "archives/example3.pdf",
+            companySender: {
+                registeredCompanyName: "Empresa C LTDA",
+                tradeName: "Empresa C",
+                cnpj: "19580567000102",
+                email: "financeiro@empresac.com.br",
+            },
+            customSmtp: {
+                provider: "hostinger",
+                user: "cobranca@empresac.com.br",
+                pass: "app-secret-not-in-email",
+            },
+        });
+
+        expect(withCustomSmtp.from).toBe(
+            '"Empresa C" <cobranca@empresac.com.br>',
+        );
+        expect(withCustomSmtp.html).toContain(
+            "cobranca@empresac.com.br",
+        );
+        expect(withCustomSmtp.html).toContain("via PFM");
+        expect(withCustomSmtp.html).not.toContain("app-secret-not-in-email");
+        expect(withCustomSmtp.text).not.toContain("app-secret-not-in-email");
+    });
+});
+
+describe("Tenant Secret Encryption (AES-256-GCM) & Logger Redact", () => {
+    it("encrypts and decrypts secrets with unique IV, tenant AAD binding, and fail-closed key validation", () => {
+        const prevKey = process.env.SMTP_ENCRYPTION_KEY;
+        const prevKeyId = process.env.SMTP_ENCRYPTION_KEY_ID;
+        try {
+            process.env.SMTP_ENCRYPTION_KEY =
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            process.env.SMTP_ENCRYPTION_KEY_ID = "v1";
+
+            const a = encryptSecret("MinhaSenhaSmtp!2026", `${VALID_COMPANY_UUID}:smtp_pass`);
+            const b = encryptSecret("MinhaSenhaSmtp!2026", `${VALID_COMPANY_UUID}:smtp_pass`);
+
+            expect(a.encrypted).not.toBe("MinhaSenhaSmtp!2026");
+            expect(a.iv).not.toBe(b.iv);
+            expect(a.encrypted).not.toBe(b.encrypted);
+            expect(a.keyId).toBe("v1");
+
+            expect(decryptSecret(a, `${VALID_COMPANY_UUID}:smtp_pass`)).toBe(
+                "MinhaSenhaSmtp!2026",
+            );
+            // Cross-tenant AAD mismatch fails authentication tag verification
+            expect(() =>
+                decryptSecret(a, `${OTHER_COMPANY_UUID}:smtp_pass`),
+            ).toThrow();
+
+            // Fail-closed when key is missing
+            delete process.env.SMTP_ENCRYPTION_KEY;
+            expect(() =>
+                encryptSecret("MinhaSenhaSmtp!2026", `${VALID_COMPANY_UUID}:smtp_pass`),
+            ).toThrow("SMTP_ENCRYPTION_NOT_CONFIGURED");
+        } finally {
+            if (prevKey !== undefined) process.env.SMTP_ENCRYPTION_KEY = prevKey;
+            else delete process.env.SMTP_ENCRYPTION_KEY;
+            if (prevKeyId !== undefined) process.env.SMTP_ENCRYPTION_KEY_ID = prevKeyId;
+            else delete process.env.SMTP_ENCRYPTION_KEY_ID;
+        }
+    });
+
+    it("includes tenant SMTP credential fields in Pino redaction list", () => {
+        expect(sharedRedact).toContain("body.smtpPassword");
+        expect(sharedRedact).toContain("smtpPassEncrypted");
+        expect(sharedRedact).toContain("smtpPassIv");
+        expect(sharedRedact).toContain("smtpPassTag");
+        expect(sharedRedact).toContain("smtpUser");
+    });
+
+    it("enforces TLSv1.2+, rejectUnauthorized, and timeouts for every catalog SMTP provider", () => {
+        expect(SMTP_PROVIDER_IDS.length).toBe(8);
+        for (const providerId of SMTP_PROVIDER_IDS) {
+            const transport = createCompanySmtpTransport(
+                providerId,
+                "cobranca@empresa.com.br",
+                "app-password",
+            );
+            const options = (transport as unknown as {
+                options: {
+                    tls?: { minVersion?: string; rejectUnauthorized?: boolean };
+                    connectionTimeout?: number;
+                    greetingTimeout?: number;
+                    socketTimeout?: number;
+                };
+            }).options;
+
+            expect(options.tls?.minVersion).toBe("TLSv1.2");
+            expect(options.tls?.rejectUnauthorized).toBe(true);
+            expect(options.connectionTimeout).toBeGreaterThan(0);
+            expect(options.greetingTimeout).toBeGreaterThan(0);
+            expect(options.socketTimeout).toBeGreaterThan(0);
+            transport.close();
+        }
     });
 });

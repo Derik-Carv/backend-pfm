@@ -175,6 +175,7 @@ export const sendEmailNfResponseSchema = z.object({
     message: z.string(),
     messageId: z.string().optional(),
     accepted: z.array(z.string()).optional(),
+    transportUsed: z.enum(["platform_smtp", "company_smtp"]).optional(),
 });
 
 export type NfCreateInput = z.infer<typeof nfCreateBaseSchema>;

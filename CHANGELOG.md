@@ -3,6 +3,20 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.19.0] - 2026-12-08
+
+- **SMTP próprio opcional por empresa para envio automatizado de NF/cobrança (`src/router/private/companies/`, `src/lib/nodemailer/`):**
+  - Adicionados os endpoints `PUT /companies/me/smtp`, `POST /companies/me/smtp/test` e `DELETE /companies/me/smtp`, restritos a `company_admin` em contas PJ (`business`), com bloqueio de contas pessoais (`personal`), confirmação obrigatória de `currentPassword`, aceite explícito de conta dedicada de envio e rate limiting `sensitive`.
+  - Mantido o texto-base do e-mail de Nota Fiscal travado na plataforma (`buildNfEmailContent`, proteção anti-phishing) e o envio de OTP/solicitações de cadastro exclusivamente pelo SMTP da plataforma.
+  - Adicionado catálogo fechado anti-SSRF com 8 provedores homologados (`src/lib/nodemailer/smtpProviders.ts`: `hostinger`, `locaweb`, `kinghost`, `zoho`, `gmail`, `outlook`, `uol`, `terra`), exigindo `TLSv1.2+`, `rejectUnauthorized: true` e timeouts estritos, com encerramento do transporte efêmero em bloco `finally`.
+- **Criptografia AES-256-GCM em repouso e rotação de chaves (`src/lib/crypto/secrets.ts`):**
+  - Senha SMTP armazenada cifrada com AES-256-GCM, IV aleatório de 12 bytes, tag de autenticação de 16 bytes, AAD vinculada ao tenant (`${companyId}:smtp_pass`), suporte a versão/rotação de chave (`SMTP_ENCRYPTION_KEY_ID` + `SMTP_ENCRYPTION_KEY_PREVIOUS`) e modo fail-closed (`SMTP_ENCRYPTION_NOT_CONFIGURED`).
+- **Migration `0024`, auditoria, redação de logs e LGPD (`drizzle/0024_company_smtp_credentials.sql`, `src/config/logger.ts`, `src/lib/lgpd/`):**
+  - Adicionadas as colunas `smtp_provider`, `smtp_user`, `smtp_pass_encrypted`, `smtp_pass_iv`, `smtp_pass_tag`, `smtp_key_id` e `smtp_updated_at` em `companies`, além de `sharedRedact` no Pino, projeção explícita de colunas em `system.usecase.ts` e limpeza automática ao desativar matriz/filial ou na rotina de retenção (`scrubbedInactiveCompanySmtp`).
+  - Atualizadas `LEGAL_TERMS_VERSION` e `LEGAL_PRIVACY_VERSION` para `2026-12-08-v3` (incluindo adequação UE via Res. CD/ANPD nº 32/2026 e cobertura de SMTP opcional por tenant) e atualizado `SECURITY.md`.
+- **Testes (`src/tests/security.test.ts`, `src/tests/personalAccount.test.ts`):**
+  - Adicionada cobertura para cifragem AES-256-GCM com isolamento cross-tenant via AAD, redação no logger, configuração TLS dos 8 provedores e fluxo HTTP completo de configuração, teste e exclusão LGPD em 1 clique.
+
 ## [0.17.0] - 2026-12-06
 
 - **Proteção anti-phishing no envio de Nota Fiscal por e-mail (`src/router/private/NF/nf.schemas.ts`, `src/lib/nodemailer/nodemailer.ts`, `src/router/private/NF/sendEmailNf/sendEmail.usecase.ts`):**

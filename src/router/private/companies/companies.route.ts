@@ -13,6 +13,9 @@ import {
     listBranchesOptions,
     getMyCompaniesOptions,
     updateMyCompanySettingsOptions,
+    updateCompanySmtpOptions,
+    testCompanySmtpOptions,
+    removeCompanySmtpOptions,
     listCompanyUsersOptions,
     createCompanyUserOptions,
     updateCompanyUserOptions,
@@ -27,6 +30,9 @@ import {
     listBranchesController,
     getMyCompaniesController,
     updateMyCompanySettingsController,
+    updateCompanySmtpController,
+    testCompanySmtpController,
+    removeCompanySmtpController,
     listCompanyUsersController,
     createCompanyUserController,
     updateCompanyUserController,
@@ -52,6 +58,30 @@ export async function companiesRoutes(app: FastifyInstance) {
         companyAdminRoutes.post("/branches", createBranchCompanyOptions, createBranchCompanyController);
         companyAdminRoutes.patch("/branches/:id", updateBranchCompanyOptions, updateBranchCompanyController);
         companyAdminRoutes.patch("/me/settings", updateMyCompanySettingsOptions, updateMyCompanySettingsController);
+        companyAdminRoutes.put(
+            "/me/smtp",
+            {
+                ...updateCompanySmtpOptions,
+                config: { rateLimit: rateLimitProfiles.sensitive },
+            },
+            updateCompanySmtpController,
+        );
+        companyAdminRoutes.post(
+            "/me/smtp/test",
+            {
+                ...testCompanySmtpOptions,
+                config: { rateLimit: rateLimitProfiles.sensitive },
+            },
+            testCompanySmtpController,
+        );
+        companyAdminRoutes.delete(
+            "/me/smtp",
+            {
+                ...removeCompanySmtpOptions,
+                config: { rateLimit: rateLimitProfiles.sensitive },
+            },
+            removeCompanySmtpController,
+        );
 
         companyAdminRoutes.get("/users", listCompanyUsersOptions, listCompanyUsersController);
         companyAdminRoutes.post("/users", createCompanyUserOptions, createCompanyUserController);

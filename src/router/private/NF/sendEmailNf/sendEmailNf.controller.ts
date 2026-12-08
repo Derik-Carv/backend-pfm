@@ -4,6 +4,7 @@ import { NfRepository } from "@/database/tables/nf/nf.repository";
 import { ClientRepository } from "@/database/tables/clients/clients.repository";
 import { injejctSendEmailNf } from "./sendEmail.usecase";
 import { UsersRepository } from "@/database/tables/users/users.repository";
+import { extractRequestMeta, recordAuditLog } from "@/lib/lgpd/audit";
 
 const usecaseSendEmailNf = injejctSendEmailNf({
     findNf: new NfRepository(),
@@ -27,12 +28,26 @@ export const sendEmailNfController = async (
             accessibleCompanyIds,
         );
 
+        void recordAuditLog({
+            companyId: request.tenant?.activeCompanyId ?? null,
+            actorId: request.user.id,
+            actorRole: request.user.role,
+            action: "nf.email.sent",
+            targetTable: "nf",
+            targetId: data.nfId ?? null,
+            metadata: {
+                transportUsed: sendEmail.transportUsed,
+            },
+            ...extractRequestMeta(request),
+        });
+
         return reply.status(201).send({
             message: "Send nf with email successfully",
             messageId: sendEmail?.messageId,
             accepted: Array.isArray(sendEmail?.accepted)
                 ? sendEmail.accepted.map(String)
                 : undefined,
+            transportUsed: sendEmail.transportUsed,
         });
     } catch (error: any) {
         request.log.error({ err: error }, "Error while sending NF email");

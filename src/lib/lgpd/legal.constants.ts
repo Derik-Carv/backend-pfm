@@ -1,5 +1,5 @@
-export const LEGAL_TERMS_VERSION = "2026-11-24-v2";
-export const LEGAL_PRIVACY_VERSION = "2026-11-24-v2";
+export const LEGAL_TERMS_VERSION = "2026-12-08-v3";
+export const LEGAL_PRIVACY_VERSION = "2026-12-08-v3";
 
 export const DPO_NAME =
     process.env.DPO_NAME ||
@@ -87,7 +87,7 @@ export function getLegalMetadata() {
                 name: "Axiom (quando habilitado)",
                 purpose: "Telemetria técnica e logs sanitizados de produção",
                 mechanism:
-                    "Cláusulas-Padrão Contratuais (Res. CD/ANPD nº 19/2024) / Adequação UE quando aplicável",
+                    "Cláusulas-Padrão Contratuais (Res. CD/ANPD nº 19/2024) / Adequação União Europeia (Res. CD/ANPD nº 32/2026)",
             },
         ],
     };

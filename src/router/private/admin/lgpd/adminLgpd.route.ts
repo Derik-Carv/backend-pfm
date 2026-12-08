@@ -40,6 +40,7 @@ const cleanupResponseSchema = z.object({
     deletedExpiredAuditLogs: z.number(),
     deletedExpiredIncidents: z.number(),
     deletedExpiredIdempotencyKeys: z.number(),
+    scrubbedInactiveCompanySmtp: z.number(),
 });
 
 const incidentItemSchema = z.object({

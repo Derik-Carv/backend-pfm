@@ -1,6 +1,10 @@
 import nodemailer from "nodemailer";
 import path from "node:path";
 import { ARCHIVE_ROOT, resolveSafeArchivePath } from "@/lib/archivePath";
+import {
+    createCompanySmtpTransport,
+    type SmtpProviderId,
+} from "@/lib/nodemailer/smtpProviders";
 
 export function escapeHtml(value: string): string {
     return value
@@ -39,6 +43,11 @@ export type NfInfo = {
         keyType: NfPixKeyType;
         key: string;
         bankName?: string | null;
+    };
+    customSmtp?: {
+        provider: SmtpProviderId;
+        user: string;
+        pass: string;
     };
 };
 
@@ -278,7 +287,8 @@ export function buildNfEmailContent(nfData: NfInfo) {
     const formattedCnpj = rawCnpj ? formatCnpjBr(rawCnpj) : "";
 
     const senderHeaderName = sanitizeHeaderValue(rawTradeName, true);
-    const from = `"${senderHeaderName}" <${authUserSmtp.user ?? ""}>`;
+    const activeSenderEmail = nfData.customSmtp?.user || authUserSmtp.user || "";
+    const from = `"${senderHeaderName}" <${sanitizeHeaderValue(activeSenderEmail)}>`;
     const replyTo = nfData.companySender?.email
         ? sanitizeHeaderValue(nfData.companySender.email)
         : undefined;
@@ -304,7 +314,7 @@ export function buildNfEmailContent(nfData: NfInfo) {
     const safeValueHtml = escapeHtml(formattedValue);
     const safeEmissionDateHtml = escapeHtml(formattedEmissionDate);
     const safeAccessKeyHtml = escapeHtml(nfData.acessKey);
-    const safeSmtpUserHtml = escapeHtml(authUserSmtp.user ?? "");
+    const safeSenderEmailHtml = escapeHtml(activeSenderEmail);
 
     const contactLinesHtml: string[] = [];
     const contactLinesText: string[] = [];
@@ -382,7 +392,7 @@ export function buildNfEmailContent(nfData: NfInfo) {
         `- Data de Emissão: ${formattedEmissionDate}`,
         `- Chave de Acesso: ${nfData.acessKey}`,
         pixSectionText,
-        `Este é um e-mail automático enviado por ${authUserSmtp.user ?? ""} em nome de ${rawTradeName}${formattedCnpj ? ` (CNPJ ${formattedCnpj})` : ""}.`,
+        `Este é um e-mail automático enviado por ${activeSenderEmail} em nome de ${rawTradeName}${formattedCnpj ? ` (CNPJ ${formattedCnpj})` : ""}${nfData.customSmtp ? " via PFM" : ""}.`,
         "",
         "Atenciosamente,",
         rawTradeName,
@@ -415,7 +425,7 @@ export function buildNfEmailContent(nfData: NfInfo) {
                     </ul>
                     ${pixSectionHtml}
                     <p style="margin: 0 0 24px 0; color: #4a5568; font-size: 13px;">
-                        Este é um e-mail automático enviado por ${safeSmtpUserHtml} em nome de <strong>${senderNameHtml}</strong>${formattedCnpj ? ` (CNPJ ${cnpjHtml})` : ""}.
+                        Este é um e-mail automático enviado por ${safeSenderEmailHtml} em nome de <strong>${senderNameHtml}</strong>${formattedCnpj ? ` (CNPJ ${cnpjHtml})` : ""}${nfData.customSmtp ? " via PFM" : ""}.
                     </p>
                     <p style="margin: 0 0 6px 0;">
                         Atenciosamente,
@@ -439,7 +449,9 @@ export function buildNfEmailContent(nfData: NfInfo) {
 }
 
 export async function sendEmailNf(nfData: NfInfo) {
-    ensureSmtpConfigured();
+    if (!nfData.customSmtp) {
+        ensureSmtpConfigured();
+    }
 
     if (!nfData || !nfData.destinationEmail || !nfData.attachmentPath) {
         throw new Error(
@@ -453,10 +465,17 @@ export async function sendEmailNf(nfData: NfInfo) {
     }
 
     const emailContent = buildNfEmailContent(nfData);
+    const activeTransport = nfData.customSmtp
+        ? createCompanySmtpTransport(
+              nfData.customSmtp.provider,
+              nfData.customSmtp.user,
+              nfData.customSmtp.pass,
+          )
+        : transport;
 
     try {
         // Multi-tenant LGPD: nunca enviar BCC global entre empresas nem expor dados bancários de outro tenant
-        return await transport.sendMail({
+        return await activeTransport.sendMail({
             from: emailContent.from,
             to: sanitizeHeaderValue(nfData.destinationEmail),
             ...(emailContent.replyTo ? { replyTo: emailContent.replyTo } : {}),
@@ -472,5 +491,9 @@ export async function sendEmailNf(nfData: NfInfo) {
         });
     } catch (error) {
         throw new Error("EMAIL_SEND_FAILED", { cause: error });
+    } finally {
+        if (nfData.customSmtp) {
+            activeTransport.close();
+        }
     }
 }

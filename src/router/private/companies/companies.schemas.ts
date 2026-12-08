@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { SMTP_PROVIDER_IDS } from "@/lib/nodemailer/smtpProviders";
 
 export const pixKeyTypeEnum = z.enum(["cnpj", "email", "phone", "evp"]);
+export const smtpProviderEnum = z.enum(SMTP_PROVIDER_IDS);
 
 export const companyAdminRolesEnum = z.enum([
     "company_admin",
@@ -102,6 +104,10 @@ export const companyResponseSchema = z.object({
     pixKeyType: pixKeyTypeEnum.nullable().optional(),
     pixKey: z.string().nullable().optional(),
     pixBankName: z.string().nullable().optional(),
+    smtpProvider: smtpProviderEnum.nullable().optional(),
+    smtpUser: z.string().nullable().optional(),
+    smtpConfigured: z.boolean().optional(),
+    smtpUpdatedAt: z.date().nullable().optional(),
     motherId: z.string().uuid().nullable().optional(),
     active: z.boolean(),
     createdAt: z.date(),
@@ -180,10 +186,27 @@ export const singleCompanyUserResponseSchema = z.object({
     user: companyUserItemSchema,
 });
 
+export const updateCompanySmtpBodySchema = z
+    .object({
+        provider: smtpProviderEnum,
+        smtpUser: z.string().trim().email().max(150).toLowerCase(),
+        smtpPassword: z.string().min(4).max(200),
+        currentPassword: z.string().min(1).max(128),
+        acceptDedicatedAccountNotice: z.literal(true),
+    })
+    .strict();
+
+export const testCompanySmtpResponseSchema = z.object({
+    message: z.string(),
+    provider: smtpProviderEnum,
+    smtpUser: z.string(),
+});
+
 export type CreateMotherCompanyInput = z.infer<typeof createMotherCompanyBodySchema>;
 export type CreateBranchCompanyInput = z.infer<typeof createBranchCompanyBodySchema>;
 export type CreatePersonalCompanyInput = z.infer<typeof createPersonalCompanyBodySchema>;
 export type UpdateCompanyInput = z.infer<typeof updateCompanyBodySchema>;
 export type UpdateMyCompanySettingsInput = z.infer<typeof updateMyCompanySettingsBodySchema>;
+export type UpdateCompanySmtpInput = z.infer<typeof updateCompanySmtpBodySchema>;
 export type CreateCompanyUserInput = z.infer<typeof createCompanyUserBodySchema>;
 export type UpdateCompanyUserInput = z.infer<typeof updateCompanyUserBodySchema>;

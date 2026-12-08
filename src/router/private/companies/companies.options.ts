@@ -5,6 +5,8 @@ import {
     companyIdParamsSchema,
     updateCompanyBodySchema,
     updateMyCompanySettingsBodySchema,
+    updateCompanySmtpBodySchema,
+    testCompanySmtpResponseSchema,
     companiesListResponseSchema,
     singleCompanyResponseSchema,
     userAccessibleCompaniesResponseSchema,
@@ -195,6 +197,52 @@ export const createPersonalCompanyOptions = {
             403: errorResponseSchema,
             404: errorResponseSchema,
             409: errorResponseSchema,
+            500: errorResponseSchema,
+        },
+    },
+};
+
+export const updateCompanySmtpOptions = {
+    schema: {
+        tags: ["Companies", "LGPD"],
+        summary: "Configurar credenciais SMTP próprias da unidade (criptografia AES-256-GCM) somente para envio de cobrança/NF",
+        body: updateCompanySmtpBodySchema,
+        response: {
+            200: singleCompanyResponseSchema,
+            400: errorResponseSchema,
+            401: errorResponseSchema,
+            403: errorResponseSchema,
+            404: errorResponseSchema,
+            500: errorResponseSchema,
+        },
+    },
+};
+
+export const testCompanySmtpOptions = {
+    schema: {
+        tags: ["Companies"],
+        summary: "Testar conexão SMTP autenticada da unidade ativa",
+        response: {
+            200: testCompanySmtpResponseSchema,
+            400: errorResponseSchema,
+            401: errorResponseSchema,
+            403: errorResponseSchema,
+            404: errorResponseSchema,
+            500: errorResponseSchema,
+        },
+    },
+};
+
+export const removeCompanySmtpOptions = {
+    schema: {
+        tags: ["Companies", "LGPD"],
+        summary: "Revogar e eliminar imediatamente as credenciais SMTP da unidade ativa (LGPD Art. 18)",
+        response: {
+            200: singleCompanyResponseSchema,
+            400: errorResponseSchema,
+            401: errorResponseSchema,
+            403: errorResponseSchema,
+            404: errorResponseSchema,
             500: errorResponseSchema,
         },
     },

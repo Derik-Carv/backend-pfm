@@ -81,16 +81,30 @@ export async function usecaseGetSystemMetrics() {
     };
 }
 
+const companyHierarchyColumns = {
+    id: companies.id,
+    motherId: companies.motherId,
+    registeredCompanyName: companies.registeredCompanyName,
+    tradeName: companies.tradeName,
+    cnpj: companies.cnpj,
+    accountType: companies.accountType,
+    allowManualFinanceCodes: companies.allowManualFinanceCodes,
+    email: companies.email,
+    phone: companies.phone,
+    active: companies.active,
+    createdAt: companies.createdAt,
+};
+
 export async function usecaseGetCascadeHierarchy() {
     // Busca todas as Mothers
     const allMothers = await db
-        .select()
+        .select(companyHierarchyColumns)
         .from(companies)
         .where(isNull(companies.motherId));
 
     // Busca todas as Branches
     const allBranches = await db
-        .select()
+        .select(companyHierarchyColumns)
         .from(companies)
         .where(sql`${companies.motherId} IS NOT NULL`);
 

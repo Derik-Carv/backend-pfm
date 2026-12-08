@@ -13,6 +13,13 @@ export type UpdateCompanyDatabaseInput = Partial<
         | "pixKeyType"
         | "pixKey"
         | "pixBankName"
+        | "smtpProvider"
+        | "smtpUser"
+        | "smtpPassEncrypted"
+        | "smtpPassIv"
+        | "smtpPassTag"
+        | "smtpKeyId"
+        | "smtpUpdatedAt"
         | "active"
         | "allowManualFinanceCodes"
     >

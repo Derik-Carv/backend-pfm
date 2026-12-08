@@ -3,8 +3,14 @@ import { companies, roles, userCompanies, users } from "@/database/schema/schema
 import { CompaniesRepository } from "@/database/tables/companies/companies.repository";
 import { UserCompaniesRepository } from "@/database/tables/userCompanies/userCompanies.repository";
 import { ensureDefaultFinancialCategories } from "@/lib/finance/defaultCategories";
-import { hashPassword } from "@/lib/hash";
+import { hashPassword, verifyPassword } from "@/lib/hash";
+import { decryptSecret, encryptSecret } from "@/lib/crypto/secrets";
 import { maskCpf } from "@/lib/lgpd/legal.constants";
+import {
+    createCompanySmtpTransport,
+    isValidSmtpProvider,
+    type SmtpProviderId,
+} from "@/lib/nodemailer/smtpProviders";
 import { cnpjClean, cnpjValidate, maskTenantDocument } from "@/utils/checkCnpj";
 import { cpfClean, cpfValidateNormal } from "@/utils/checkCpf";
 import { generateNick, slugifyCompanyName } from "@/utils/createNick";
@@ -16,6 +22,7 @@ import type {
     CreatePersonalCompanyInput,
     UpdateCompanyInput,
     UpdateMyCompanySettingsInput,
+    UpdateCompanySmtpInput,
     CreateCompanyUserInput,
     UpdateCompanyUserInput,
 } from "./companies.schemas";
@@ -61,19 +68,48 @@ export function serializeCompanySafe<
         cnpj: string;
         accountType?: string | null;
         pixKeyType?: string | null;
+        smtpProvider?: string | null;
+        smtpUser?: string | null;
+        smtpPassEncrypted?: string | null;
+        smtpPassIv?: string | null;
+        smtpPassTag?: string | null;
+        smtpKeyId?: string | null;
+        smtpUpdatedAt?: Date | null;
     },
 >(company: T) {
+    const {
+        smtpPassEncrypted,
+        smtpPassIv,
+        smtpPassTag,
+        smtpKeyId: _smtpKeyId,
+        ...rest
+    } = company;
     const normalizedPixKeyType =
         company.pixKeyType && validPixKeyTypes.has(company.pixKeyType)
             ? (company.pixKeyType as "cnpj" | "email" | "phone" | "evp")
             : null;
+    const normalizedSmtpProvider =
+        company.smtpProvider && isValidSmtpProvider(company.smtpProvider)
+            ? company.smtpProvider
+            : null;
+    const smtpConfigured = Boolean(
+        normalizedSmtpProvider &&
+            company.smtpUser &&
+            smtpPassEncrypted &&
+            smtpPassIv &&
+            smtpPassTag,
+    );
     return {
-        ...company,
+        ...rest,
         accountType:
             company.accountType === "personal"
                 ? ("personal" as const)
                 : ("business" as const),
         pixKeyType: normalizedPixKeyType,
+        smtpProvider: normalizedSmtpProvider,
+        smtpUser: company.smtpUser ?? null,
+        smtpConfigured,
+        smtpUpdatedAt: company.smtpUpdatedAt ?? null,
         cnpj: maskTenantDocument(company.cnpj, company.accountType),
     };
 }
@@ -210,7 +246,20 @@ export async function usecaseUpdateMotherCompany(
         throw new Error("MOTHER_COMPANY_NOT_FOUND");
     }
 
-    const updated = await companiesRepo.update(id, data);
+    const updated = await companiesRepo.update(id, {
+        ...data,
+        ...(data.active === false
+            ? {
+                  smtpProvider: null,
+                  smtpUser: null,
+                  smtpPassEncrypted: null,
+                  smtpPassIv: null,
+                  smtpPassTag: null,
+                  smtpKeyId: null,
+                  smtpUpdatedAt: null,
+              }
+            : {}),
+    });
     if (!updated) {
         throw new Error("MOTHER_COMPANY_NOT_FOUND");
     }
@@ -433,7 +482,20 @@ export async function usecaseUpdateBranchCompany(
         throw new Error("COMPANY_ACCESS_DENIED");
     }
 
-    const updated = await companiesRepo.update(id, data);
+    const updated = await companiesRepo.update(id, {
+        ...data,
+        ...(data.active === false
+            ? {
+                  smtpProvider: null,
+                  smtpUser: null,
+                  smtpPassEncrypted: null,
+                  smtpPassIv: null,
+                  smtpPassTag: null,
+                  smtpKeyId: null,
+                  smtpUpdatedAt: null,
+              }
+            : {}),
+    });
     if (!updated) {
         throw new Error("BRANCH_COMPANY_NOT_FOUND");
     }
@@ -866,4 +928,146 @@ export async function usecaseUpdateCompanyUser(
               cpf: maskCpf(updated.cpf),
           }
         : undefined;
+}
+
+export async function usecaseUpdateCompanySmtp(
+    companyId: string,
+    actorUserId: string,
+    data: UpdateCompanySmtpInput,
+) {
+    const [user] = await db
+        .select({
+            id: users.id,
+            password: users.password,
+            active: users.active,
+        })
+        .from(users)
+        .where(eq(users.id, actorUserId))
+        .limit(1);
+
+    if (!user || !user.active) {
+        throw new Error("USER_NOT_FOUND");
+    }
+
+    const validPassword = await verifyPassword(
+        data.currentPassword,
+        user.password,
+    );
+    if (!validPassword) {
+        throw new Error("INVALID_CURRENT_PASSWORD");
+    }
+
+    const companiesRepo = new CompaniesRepository();
+    const target = await companiesRepo.findById(companyId);
+    if (!target || !target.active) {
+        throw new Error("COMPANY_NOT_FOUND");
+    }
+    if (target.accountType === "personal") {
+        throw new Error("PERSONAL_SMTP_NOT_SUPPORTED");
+    }
+
+    if (
+        /[\r\n\0]/.test(data.smtpUser) ||
+        /[\r\n\0]/.test(data.smtpPassword)
+    ) {
+        throw new Error("INVALID_SMTP_CREDENTIALS");
+    }
+
+    const encrypted = encryptSecret(
+        data.smtpPassword,
+        `${companyId}:smtp_pass`,
+    );
+
+    const updated = await companiesRepo.update(companyId, {
+        smtpProvider: data.provider,
+        smtpUser: data.smtpUser.trim().toLowerCase(),
+        smtpPassEncrypted: encrypted.encrypted,
+        smtpPassIv: encrypted.iv,
+        smtpPassTag: encrypted.tag,
+        smtpKeyId: encrypted.keyId,
+        smtpUpdatedAt: new Date(),
+    });
+
+    if (!updated) {
+        throw new Error("COMPANY_NOT_FOUND");
+    }
+
+    return updated;
+}
+
+export async function usecaseTestCompanySmtp(companyId: string): Promise<{
+    provider: SmtpProviderId;
+    smtpUser: string;
+}> {
+    const companiesRepo = new CompaniesRepository();
+    const target = await companiesRepo.findById(companyId);
+    if (!target || !target.active) {
+        throw new Error("COMPANY_NOT_FOUND");
+    }
+    if (target.accountType === "personal") {
+        throw new Error("PERSONAL_SMTP_NOT_SUPPORTED");
+    }
+
+    if (
+        !target.smtpProvider ||
+        !isValidSmtpProvider(target.smtpProvider) ||
+        !target.smtpUser ||
+        !target.smtpPassEncrypted ||
+        !target.smtpPassIv ||
+        !target.smtpPassTag
+    ) {
+        throw new Error("COMPANY_SMTP_NOT_CONFIGURED");
+    }
+
+    const decryptedPassword = decryptSecret(
+        {
+            encrypted: target.smtpPassEncrypted,
+            iv: target.smtpPassIv,
+            tag: target.smtpPassTag,
+            keyId: target.smtpKeyId,
+        },
+        `${companyId}:smtp_pass`,
+    );
+
+    const smtpTransport = createCompanySmtpTransport(
+        target.smtpProvider,
+        target.smtpUser,
+        decryptedPassword,
+    );
+
+    try {
+        await smtpTransport.verify();
+        return {
+            provider: target.smtpProvider,
+            smtpUser: target.smtpUser,
+        };
+    } catch {
+        throw new Error("SMTP_CONNECTION_FAILED");
+    } finally {
+        smtpTransport.close();
+    }
+}
+
+export async function usecaseRemoveCompanySmtp(companyId: string) {
+    const companiesRepo = new CompaniesRepository();
+    const target = await companiesRepo.findById(companyId);
+    if (!target || !target.active) {
+        throw new Error("COMPANY_NOT_FOUND");
+    }
+
+    const updated = await companiesRepo.update(companyId, {
+        smtpProvider: null,
+        smtpUser: null,
+        smtpPassEncrypted: null,
+        smtpPassIv: null,
+        smtpPassTag: null,
+        smtpKeyId: null,
+        smtpUpdatedAt: null,
+    });
+
+    if (!updated) {
+        throw new Error("COMPANY_NOT_FOUND");
+    }
+
+    return updated;
 }

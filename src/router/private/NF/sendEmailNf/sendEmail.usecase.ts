@@ -3,8 +3,10 @@ import { CompaniesRepository } from "@/database/tables/companies/companies.repos
 import { resolveSafeArchivePath, verifyRealArchivePath } from "@/lib/archivePath";
 import { hasTenantAccess } from "@/lib/tenant";
 import type { NfSendEmailInput } from "../nf.schemas";
+import { decryptSecret } from "@/lib/crypto/secrets";
 import type { NfPixKeyType } from "@/lib/nodemailer/nodemailer";
 import { sendEmailNf } from "@/lib/nodemailer/nodemailer";
+import { isValidSmtpProvider } from "@/lib/nodemailer/smtpProviders";
 
 const VALID_PIX_KEY_TYPES = new Set<NfPixKeyType>([
     "cnpj",
@@ -97,7 +99,31 @@ export function injejctSendEmailNf({
                   }
                 : undefined;
 
-        return await sendEmailNf({
+        const customSmtp =
+            company &&
+            company.accountType !== "personal" &&
+            company.smtpProvider &&
+            isValidSmtpProvider(company.smtpProvider) &&
+            company.smtpUser &&
+            company.smtpPassEncrypted &&
+            company.smtpPassIv &&
+            company.smtpPassTag
+                ? {
+                      provider: company.smtpProvider,
+                      user: company.smtpUser,
+                      pass: decryptSecret(
+                          {
+                              encrypted: company.smtpPassEncrypted,
+                              iv: company.smtpPassIv,
+                              tag: company.smtpPassTag,
+                              keyId: company.smtpKeyId,
+                          },
+                          `${company.id}:smtp_pass`,
+                      ),
+                  }
+                : undefined;
+
+        const mailResult = await sendEmailNf({
             numberNf: nf.numberNf,
             value: String(nf.totalValue),
             emissionDate: nf.emissionDate,
@@ -107,6 +133,14 @@ export function injejctSendEmailNf({
             attachmentPath,
             companySender,
             pixInfo,
+            customSmtp,
         });
+
+        return {
+            ...mailResult,
+            transportUsed: customSmtp
+                ? ("company_smtp" as const)
+                : ("platform_smtp" as const),
+        };
     };
 }

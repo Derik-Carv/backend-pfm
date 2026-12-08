@@ -5,6 +5,7 @@ import type {
     CreatePersonalCompanyInput,
     UpdateCompanyInput,
     UpdateMyCompanySettingsInput,
+    UpdateCompanySmtpInput,
     CreateCompanyUserInput,
     UpdateCompanyUserInput,
 } from "./companies.schemas";
@@ -12,6 +13,9 @@ import {
     usecaseCreateMotherCompany,
     usecaseUpdateMotherCompany,
     usecaseUpdateMyCompanySettings,
+    usecaseUpdateCompanySmtp,
+    usecaseTestCompanySmtp,
+    usecaseRemoveCompanySmtp,
     usecaseCreateBranchCompany,
     usecaseCreatePersonalWorkspace,
     usecaseUpdateBranchCompany,
@@ -471,6 +475,169 @@ export async function updateMyCompanySettingsController(
             return reply.status(400).send({
                 message: "Nome do banco inválido (use apenas letras, números e pontuação simples, sem links).",
             });
+        }
+        return reply.status(500).send({ message: "Internal server error" });
+    }
+}
+
+export async function updateCompanySmtpController(
+    request: FastifyRequest<{ Body: UpdateCompanySmtpInput }>,
+    reply: FastifyReply,
+) {
+    try {
+        const companyId = request.tenant?.activeCompanyId;
+        if (!companyId) {
+            return reply.status(400).send({ message: "No active company context" });
+        }
+
+        const updated = await usecaseUpdateCompanySmtp(
+            companyId,
+            request.user.id,
+            request.body,
+        );
+
+        void recordAuditLog({
+            companyId: updated.id,
+            actorId: request.user.id,
+            actorRole: request.user.role,
+            action: "company.smtp.configured",
+            targetTable: "companies",
+            targetId: updated.id,
+            metadata: { provider: request.body.provider },
+            ...extractRequestMeta(request),
+        });
+
+        return reply.status(200).send({
+            message: "Credenciais SMTP configuradas e cifradas com sucesso.",
+            company: serializeCompanySafe(updated),
+        });
+    } catch (error: any) {
+        if (error.message === "INVALID_CURRENT_PASSWORD") {
+            return reply.status(403).send({
+                message: "Senha atual do usuário inválida.",
+            });
+        }
+        if (error.message === "COMPANY_NOT_FOUND" || error.message === "USER_NOT_FOUND") {
+            return reply.status(404).send({ message: "Empresa ou usuário não encontrado." });
+        }
+        if (error.message === "PERSONAL_SMTP_NOT_SUPPORTED") {
+            return reply.status(400).send({
+                message: "Contas pessoais (CPF) não configuram servidor SMTP próprio.",
+            });
+        }
+        if (error.message === "INVALID_SMTP_CREDENTIALS") {
+            return reply.status(400).send({
+                message: "Credenciais SMTP contêm caracteres inválidos.",
+            });
+        }
+        if (error.message === "SMTP_ENCRYPTION_NOT_CONFIGURED") {
+            return reply.status(500).send({
+                message: "Criptografia de credenciais SMTP não configurada no servidor.",
+            });
+        }
+        return reply.status(500).send({ message: "Internal server error" });
+    }
+}
+
+export async function testCompanySmtpController(
+    request: FastifyRequest,
+    reply: FastifyReply,
+) {
+    try {
+        const companyId = request.tenant?.activeCompanyId;
+        if (!companyId) {
+            return reply.status(400).send({ message: "No active company context" });
+        }
+
+        const result = await usecaseTestCompanySmtp(companyId);
+
+        void recordAuditLog({
+            companyId,
+            actorId: request.user.id,
+            actorRole: request.user.role,
+            action: "company.smtp.tested",
+            targetTable: "companies",
+            targetId: companyId,
+            metadata: { provider: result.provider, ok: true },
+            ...extractRequestMeta(request),
+        });
+
+        return reply.status(200).send({
+            message: "Conexão SMTP autenticada com sucesso!",
+            provider: result.provider,
+            smtpUser: result.smtpUser,
+        });
+    } catch (error: any) {
+        const companyId = request.tenant?.activeCompanyId;
+        if (companyId) {
+            void recordAuditLog({
+                companyId,
+                actorId: request.user.id,
+                actorRole: request.user.role,
+                action: "company.smtp.tested",
+                targetTable: "companies",
+                targetId: companyId,
+                metadata: { ok: false, reason: String(error.message || "FAILED") },
+                ...extractRequestMeta(request),
+            });
+        }
+        if (error.message === "COMPANY_NOT_FOUND") {
+            return reply.status(404).send({ message: "Company not found" });
+        }
+        if (error.message === "PERSONAL_SMTP_NOT_SUPPORTED") {
+            return reply.status(400).send({
+                message: "Contas pessoais (CPF) não possuem SMTP próprio.",
+            });
+        }
+        if (error.message === "COMPANY_SMTP_NOT_CONFIGURED") {
+            return reply.status(400).send({
+                message: "Nenhuma credencial SMTP configurada para esta unidade.",
+            });
+        }
+        if (error.message === "SMTP_CONNECTION_FAILED") {
+            return reply.status(400).send({
+                message: "Falha ao autenticar no provedor SMTP. Verifique o usuário, a Senha de Aplicativo e se o SMTP está liberado no provedor.",
+            });
+        }
+        if (error.message === "SMTP_ENCRYPTION_NOT_CONFIGURED") {
+            return reply.status(500).send({
+                message: "Criptografia de credenciais SMTP não configurada no servidor.",
+            });
+        }
+        return reply.status(500).send({ message: "Internal server error" });
+    }
+}
+
+export async function removeCompanySmtpController(
+    request: FastifyRequest,
+    reply: FastifyReply,
+) {
+    try {
+        const companyId = request.tenant?.activeCompanyId;
+        if (!companyId) {
+            return reply.status(400).send({ message: "No active company context" });
+        }
+
+        const updated = await usecaseRemoveCompanySmtp(companyId);
+
+        void recordAuditLog({
+            companyId: updated.id,
+            actorId: request.user.id,
+            actorRole: request.user.role,
+            action: "company.smtp.removed",
+            targetTable: "companies",
+            targetId: updated.id,
+            metadata: { revokedByUser: true },
+            ...extractRequestMeta(request),
+        });
+
+        return reply.status(200).send({
+            message: "Credenciais SMTP removidas permanentemente.",
+            company: serializeCompanySafe(updated),
+        });
+    } catch (error: any) {
+        if (error.message === "COMPANY_NOT_FOUND") {
+            return reply.status(404).send({ message: "Company not found" });
         }
         return reply.status(500).send({ message: "Internal server error" });
     }

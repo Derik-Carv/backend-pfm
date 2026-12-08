@@ -15,6 +15,7 @@ drizzle/*
 !drizzle/0021_personal_cpf_accounts.sql
 !drizzle/0022_company_manual_finance_codes.sql
 !drizzle/0023_company_nf_email_pix.sql
+!drizzle/0024_company_smtp_credentials.sql
 !drizzle/meta/
 drizzle/meta/*
 !drizzle/meta/0010_snapshot.json
