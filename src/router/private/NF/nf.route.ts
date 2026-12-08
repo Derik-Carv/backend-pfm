@@ -45,7 +45,7 @@ async function blockPersonalAccountNf(
 }
 
 export async function nfServicesRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     app.addHook("preHandler", inspectRole(allowedRolesFinance));
     app.addHook("preHandler", blockPersonalAccountNf);
@@ -56,7 +56,7 @@ export async function nfServicesRoutes(app: FastifyInstance) {
 }
 
 export async function nfQueryRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
     app.addHook("preHandler", inspectRole(allowedRolesManager));
     app.addHook("preHandler", blockPersonalAccountNf);
 

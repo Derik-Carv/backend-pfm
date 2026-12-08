@@ -19,7 +19,7 @@ const allowedRoles = [
 ];
 
 export async function managerServicesRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     app.addHook("preHandler", inspectRole(allowedRoles));
 

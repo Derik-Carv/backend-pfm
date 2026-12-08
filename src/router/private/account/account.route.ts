@@ -12,7 +12,7 @@ import { errorResponseSchema } from "@/router/error.schema";
 import { registerAccountPrivacyRoutes } from "./account.privacy";
 
 export async function accountRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     await registerAccountPrivacyRoutes(app);
 

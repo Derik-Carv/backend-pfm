@@ -25,7 +25,7 @@ export const corsOptions: FastifyCorsOptions = {
 
         callback(null, allowedOrigins.includes(requestOrigin));
     },
-    methods: ["GET", "POST", "PATCH"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     maxAge: 600,
     allowedHeaders: [
         "Content-Type",

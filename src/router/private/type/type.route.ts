@@ -14,7 +14,7 @@ import {
 } from "./get/getType.controller";
 
 export async function typeRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     app.get(
         "/",

@@ -26,7 +26,7 @@ import {
 } from "./companyRequests/adminCompanyRequests.controller";
 
 export async function adminRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     app.addHook("preHandler", inspectRole([allRoles.administrator]));
 

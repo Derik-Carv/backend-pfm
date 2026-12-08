@@ -3,6 +3,15 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.19.1] - 2026-12-08
+
+- **Hardening de autenticação pré-validação (`src/router/private/**`):**
+  - Movido `authMiddleware` de `preHandler` para `onRequest` em todas as rotas privadas, garantindo que requisições sem token válido recebam `HTTP 401` antes do parsing/validação de schema Zod e evitando exposição de mensagens de validação para chamadas anônimas.
+- **Correção de CORS para endpoints SMTP (`src/policies/cors.ts`):**
+  - Adicionados os métodos `PUT` e `DELETE` em `corsOptions.methods` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), liberando o preflight cross-origin para `PUT /companies/me/smtp` e `DELETE /companies/me/smtp`.
+- **Testes (`src/tests/personalAccount.test.ts`):**
+  - Adicionada cobertura garantindo `401` pré-validação em `PUT /companies/me/smtp` anônimo com payload inválido e preflight CORS (`OPTIONS`) com `PUT` e `DELETE`.
+
 ## [0.19.0] - 2026-12-08
 
 - **SMTP próprio opcional por empresa para envio automatizado de NF/cobrança (`src/router/private/companies/`, `src/lib/nodemailer/`):**

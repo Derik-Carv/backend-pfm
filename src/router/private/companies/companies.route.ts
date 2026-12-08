@@ -39,7 +39,7 @@ import {
 } from "./companies.controller";
 
 export async function companiesRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     // Gestão Platform Admin (Exclusivo Admin SaaS)
     app.register(async (saasRoutes) => {

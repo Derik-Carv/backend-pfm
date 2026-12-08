@@ -44,7 +44,7 @@ const anonymizeClientResponseSchema = z.object({
 });
 
 export async function menuClientRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     app.register(async (readRoutes) => {
         readRoutes.addHook("preHandler", inspectRole(allowedReadRoles));

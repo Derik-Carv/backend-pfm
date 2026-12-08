@@ -50,7 +50,7 @@ import {
 } from "./finance.options";
 
 export async function financeRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     // Rotas de leitura: company_admin, finance, manager, observer (colaborator bloqueado!)
     app.register(async (readRoutes) => {

@@ -342,7 +342,7 @@ Todo módulo futuro envolvendo **contas a pagar/receber, fluxo de caixa, concili
 
 ## Diagnóstico Atual do Projeto (Status vs. Backlog de Hardening)
 
-*Estado atualizado em `2026-12-05` após revisão geral de segurança da versão `v0.16.0` (espaço pessoal CPF in-app, TTL JWT `1h`, telemetria VPS e PWA):*
+*Estado atualizado em `2026-12-08` após revisão completa de segurança (produção em `v0.19.0`, anti-phishing em e-mails de NF, proteção de vínculos pessoais e backlog estrutural):*
 
 ### Controles implementados e verificados
 
@@ -371,9 +371,11 @@ Todo módulo futuro envolvendo **contas a pagar/receber, fluxo de caixa, concili
   - **Nginx & Containers (`infra/nginx-backend-pfm.conf`, `Dockerfile`, `compose.yaml`, `compose.production.yaml`):** `server_tokens off;` global (incluindo porta 80), `default_server` na porta 80 descartando (`444`) acessos por IP bruto/`Host` desconhecido, deduplicação de headers de segurança via `proxy_hide_header`, descarte `444` para `/server-status`, tags fixadas (`oven/bun:1.4.5-alpine`, `postgres:16.15-alpine`) e `cap_drop: ALL` + `cap_add` mínimo no PostgreSQL de produção.
   - **PDF (`src/router/private/NF/create/createNf.pdf.ts`):** `enableXfa: false` explícito no `pdfjs-dist` (`6.5.438`, sem `eval`/`new Function`).
   - **DNS (`derikdev.cloud`):** DMARC endurecido para `p=quarantine; adkim=s; aspf=s; rua=mailto:derikdev@derikdev.cloud` e `CAA` restrito à `letsencrypt.org`.
-- Evoluções de segurança `v0.15.0`–`v0.16.0` (`2026-11-28`–`2026-12-05`):
+- Evoluções de segurança `v0.15.0`–`v0.19.0` (`2026-11-28`–`2026-12-08`):
   - **Espaço Pessoal CPF in-app (`POST /companies/personal`, `auth.middleware.ts`, `clients`):** criação vinculada estritamente a `users.cpf`, bloqueio para `administrator`, elevação contextual de `role` para `company_admin` apenas dentro do próprio workspace CPF (excluindo `/companies/me` e `/companies/personal`), e `effectiveRole` respeitado em `/clients`.
-  - **Sessão & Telemetria (`src/lib/jwt/jwt.ts`, `src/lib/infraMetrics.ts`, `frontend-pfm`):** TTL do JWT ajustado para `1h` com revalidação proativa no frontend e testes de rejeição de token expirado; telemetria de RAM/cgroup/swap/disco restrita a `/admin/system`; Service Worker PWA (`public/sw.js`) limitado a estáticos same-origin sem header `Authorization`.
+  - **Sessão & Telemetria (`src/lib/jwt/jwt.ts`, `src/lib/infraMetrics.ts`, `frontend-pfm`):** TTL do JWT ajustado para `1h` com revalidação proativa no frontend e testes de rejeição de token expirado; correção de autofill e reuso de e-mail no fluxo OTP (`v0.16.1`); telemetria de RAM/cgroup/swap/disco restrita a `/admin/system`; Service Worker PWA (`public/sw.js`) limitado a estáticos same-origin sem header `Authorization`.
+  - **Anti-Phishing & Configurações Comerciais (`v0.17.0` / `0023`):** template de e-mail de NF endurecido contra phishing e configurações de contato/PIX da empresa protegidas por tenant.
+  - **Incidente `user_companies` (`2026-12-08`):** restaurado vínculo órfão em produção e documentada na Consulta Obrigatória a regra de nunca remover vínculos `account_type = 'personal'` ao atualizar usuários empresariais.
 - Suíte de testes automatizados (`bun test`: **51 testes passando, 0 falhando** em `src/tests/finance.test.ts`, `src/tests/personalAccount.test.ts`, `src/tests/security.test.ts` e `src/tests/infra.test.ts`).
 
 > **Aviso operacional de deploy (volume `nf_archives`):** Como o container de produção do backend executa como `USER bun`, se o volume `nf_archives` já existir na VM com dono `root:root`, execute `docker compose -f compose.yaml -f compose.production.yaml run --rm --user root backend chown -R bun:bun /usr/src/app/archives` e aplique a migration `drizzle/0019_user_token_version.sql` ao atualizar a produção.

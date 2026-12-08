@@ -21,7 +21,7 @@ const statusReadRoles = [
 ];
 
 export async function managerRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     app.register(async (serviceManagementRoutes) => {
         serviceManagementRoutes.addHook(

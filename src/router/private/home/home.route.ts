@@ -14,7 +14,7 @@ import { getServicesHomeFinderController } from "./services/dash/dashServiceHome
 const allowedRoles = Object.values(allRoles);
 
 export async function homeRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
 
     app.addHook("preHandler", inspectRole(allowedRoles));
 

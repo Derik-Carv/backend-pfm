@@ -862,6 +862,36 @@ describe("Personal CPF Accounts & Document Validation", () => {
             expect(scrubbedInactive.smtpProvider).toBeNull();
             expect(scrubbedInactive.smtpUser).toBeNull();
             expect(scrubbedInactive.smtpPassEncrypted).toBeNull();
+
+            // Unauthenticated invalid-body request fails with 401 before schema validation
+            const unauthEmptyRes = await app.inject({
+                method: "PUT",
+                url: "/companies/me/smtp",
+                remoteAddress: "198.51.100.243",
+                payload: {},
+            });
+            expect(unauthEmptyRes.statusCode).toBe(401);
+            expect(unauthEmptyRes.body).not.toContain("body/provider");
+
+            // CORS preflight allows PUT and DELETE for tenant SMTP endpoints
+            for (const preflightMethod of ["PUT", "DELETE"] as const) {
+                const corsRes = await app.inject({
+                    method: "OPTIONS",
+                    url: "/companies/me/smtp",
+                    remoteAddress: "198.51.100.243",
+                    headers: {
+                        origin: "http://localhost:5174",
+                        "access-control-request-method": preflightMethod,
+                    },
+                });
+                expect(corsRes.statusCode).toBe(204);
+                expect(corsRes.headers["access-control-allow-origin"]).toBe(
+                    "http://localhost:5174",
+                );
+                expect(
+                    String(corsRes.headers["access-control-allow-methods"] ?? ""),
+                ).toContain(preflightMethod);
+            }
         } finally {
             if (inactiveCompanyId) {
                 await db.delete(companies).where(eq(companies.id, inactiveCompanyId));

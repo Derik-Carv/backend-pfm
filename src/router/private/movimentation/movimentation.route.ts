@@ -35,7 +35,7 @@ async function blockPersonalAccountMovimentation(
 }
 
 export async function movimentationRoutes(app: FastifyInstance) {
-    app.addHook("preHandler", authMiddleware);
+    app.addHook("onRequest", authMiddleware);
     app.addHook("preHandler", inspectRole(allowedRoles));
     app.addHook("preHandler", blockPersonalAccountMovimentation);
     app.get("/", listMovimentationRouteOptions, listMovimentationsController);
