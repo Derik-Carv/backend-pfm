@@ -48,6 +48,7 @@ const trustProxy: boolean | string =
 // define fastify and logger configuration
 export const app = fastify({
     logger: isDev ? loggerConfig : loggerProd,
+    disableRequestLogging: (req) => req.url === "/public/health",
     trustProxy,
     bodyLimit: 1024 * 1024,
     connectionTimeout: 10_000,
@@ -58,8 +59,6 @@ export const app = fastify({
     .setSerializerCompiler(serializerCompiler);
 
 app.setErrorHandler((error, request, reply) => {
-    request.log.error({ err: error }, "Unhandled request error");
-
     const fastifyError = error as { statusCode?: number; code?: string; message?: string };
     const statusCode =
         fastifyError.code === "FST_REQ_FILE_TOO_LARGE"
@@ -71,11 +70,17 @@ app.setErrorHandler((error, request, reply) => {
               : 500;
 
     if (statusCode >= 500) {
+        request.log.error({ err: error, statusCode }, "Unhandled request error");
         return reply.status(500).send({
             message: "Internal server error",
             statusCode: 500,
         });
     }
+
+    request.log.warn(
+        { statusCode, code: fastifyError.code, message: fastifyError.message },
+        "Client request error",
+    );
 
     return reply.status(statusCode).send({
         message: fastifyError.message || "Bad request",

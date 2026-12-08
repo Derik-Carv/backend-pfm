@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createAxiomLoggerStream, mapPinoLevel, resolveSafeAxiomUrl } from "@/config/logger";
+import { createAsyncSemaphore } from "@/lib/hash";
 import {
     buildInfraAlerts,
     collectInfraTelemetry,
@@ -312,5 +313,50 @@ describe("Infrastructure RAM & Storage Telemetry", () => {
         expect(telemetry.storage.totalGb).toBeGreaterThan(0);
         expect(telemetry.storage.databaseMb).toBe(12);
         expect(Array.isArray(telemetry.alerts)).toBe(true);
+    });
+});
+
+describe("Argon2id Async Semaphore", () => {
+    it("caps concurrent executions to maxConcurrency in FIFO order", async () => {
+        const semaphore = createAsyncSemaphore(2);
+        let active = 0;
+        let maxActive = 0;
+        const completionOrder: number[] = [];
+
+        const runTask = (id: number, delayMs: number) =>
+            semaphore.run(async () => {
+                active += 1;
+                maxActive = Math.max(maxActive, active);
+                await new Promise((resolve) => setTimeout(resolve, delayMs));
+                active -= 1;
+                completionOrder.push(id);
+                return id;
+            });
+
+        const results = await Promise.all([
+            runTask(1, 25),
+            runTask(2, 25),
+            runTask(3, 10),
+            runTask(4, 10),
+            runTask(5, 10),
+        ]);
+
+        expect(results).toEqual([1, 2, 3, 4, 5]);
+        expect(maxActive).toBe(2);
+        expect(active).toBe(0);
+        expect(completionOrder).toHaveLength(5);
+    });
+
+    it("releases the slot when a queued task throws so subsequent tasks proceed", async () => {
+        const semaphore = createAsyncSemaphore(1);
+
+        await expect(
+            semaphore.run(async () => {
+                throw new Error("hash failure");
+            }),
+        ).rejects.toThrow("hash failure");
+
+        const nextResult = await semaphore.run(async () => "recovered");
+        expect(nextResult).toBe("recovered");
     });
 });
