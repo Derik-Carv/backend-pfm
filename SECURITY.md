@@ -58,6 +58,9 @@ Antes de concluir qualquer alteração neste repositório, verifique:
 4. **Deriva entre `infra/nginx-backend-pfm.conf` (git) e o Nginx real da VPS:**
    - *O que aconteceu:* Até a `v0.14.1`, o Nginx de produção nunca recebeu as zonas `limit_req`/`limit_conn` nem `X-Forwarded-For $remote_addr` que já existiam no repositório: continuava com `$proxy_add_x_forwarded_for` (IP forjável pelo cliente), sem rate limit na borda e com o site `default` ativo na porta 80 expondo `nginx/1.18.0 (Ubuntu)`.
    - *Regra inviolável:* Toda alteração em `infra/` só está concluída quando aplicada **e verificada na VPS** (`sudo nginx -t && sudo systemctl reload nginx`, seguido de checagem passiva: header `Server: nginx` sem versão, `429` em rajada em `/public/password`, headers sem duplicação). Preserve as linhas `# managed by Certbot` ao sincronizar o template.
+5. **Troca atômica de empresa em `PATCH /companies/users/:id` apagando vínculo `personal` (CPF) em `user_companies`:**
+   - *O que aconteceu:* Ao editar um usuário empresarial (`usecaseUpdateCompanyUser`), a substituição dos vínculos em `user_companies` removia **todos** os vínculos anteriores do usuário, desconectando-o do próprio workspace pessoal (`account_type = 'personal'`). A empresa pessoal permanecia órfã na tabela `companies`, fazendo `POST /companies/personal` retornar `409` enquanto a seleção de espaço desaparecia no frontend.
+   - *Regra inviolável:* Operações de gestão empresarial (`PATCH /companies/users/:id` e similares) **nunca** podem remover vínculos de `companies` com `account_type = 'personal'` em `user_companies`, e devem operar estritamente sobre vínculos `business`.
 
 ### Falhas Criadas em Novas Implementações (PF/CPF, Financeiro e Migrations)
 
@@ -223,7 +226,7 @@ Antes de concluir qualquer alteração neste repositório, verifique:
 ### 9. Logs, Auditoria, Tratamento de Erros e Privacidade (LGPD)
 
 - **Redação rigorosa de dados sensíveis (`src/config/logger.ts`):**
-  - Manter no `redact` do Pino: `authorization`, `cookie`, senhas, `cpf`, `email`, `token`, `code` e equivalentes em `body.*` e nível raiz. Revisar o `redact` sempre que novos campos sensíveis (ex.: certificados digitais, chaves de API, dados fiscais privados) forem adicionados.
+  - Manter no `redact` do Pino: `authorization`, `cookie`, senhas, `smtpPassword`, `smtpPass`, `smtpPassEncrypted`, `smtpPassIv`, `smtpPassTag`, `smtpUser`, `cpf`, `email`, `token`, `code`, `pixKey` e equivalentes em `body.*` e nível raiz. Revisar o `redact` sempre que novos campos sensíveis (ex.: certificados digitais, chaves de API, dados fiscais privados) forem adicionados.
 - **Higiene dos logs de auditoria (`audit_logs`):**
   - Não gravar na tabela de auditoria `audit_logs` requisições `404` de rotas inexistentes (`!request.routeOptions.url`), evitando poluição por bots da internet e crescimento desnecessário da tabela. Registrar 404 públicos apenas nos logs estruturados de infraestrutura (Pino/Axiom/Nginx).
   - Adotar vocabulário consistente para eventos de segurança (ex.: `auth.login.success`, `auth.login.failed`, `auth.password.changed`, `auth.password.reset`, `authz.denied`, `account.privacy.export`, `account.privacy.anonymize`, `admin.data.*`) com correlação por `requestId`.
@@ -240,7 +243,10 @@ Antes de concluir qualquer alteração neste repositório, verifique:
 - **Zero segredos no código e no Git:** `.env`, chaves SSH, certificados digitais (A1 `.pfx/.p12` para NFS-e) e PDFs de clientes nunca podem ser versionados. Em caso de exposição histórica, rotacionar o segredo imediatamente além de limpar o histórico Git.
 - **Validação de ambiente no startup:** Validar no boot todas as variáveis críticas (`JWT_SECRET`, `DATABASE_URL`, credenciais SMTP quando usadas) com comportamento fail-fast em produção se faltarem ou usarem placeholders inseguros.
 - **Aleatoriedade criptográfica:** Usar exclusivamente `node:crypto` (`randomBytes`, `randomInt`, `randomUUID`) para tokens, códigos OTP, salts ou chaves; nunca `Math.random()`.
-- **Criptografia de segredos em repouso (futuro NFS-e):** Caso certificados digitais A1 ou credenciais de terceiros por tenant precisem ser salvos no banco, cifrar com AES-256-GCM usando chave mestra gerenciada fora do banco e rotação versionada (`keyId`).
+- **Criptografia de segredos em repouso (`src/lib/crypto/secrets.ts` — SMTP por tenant e futuro NFS-e):**
+  - Credenciais SMTP opcionais por empresa (`companies.smtp_pass_encrypted`) são cifradas com **AES-256-GCM** usando chave mestra gerenciada fora do banco (`SMTP_ENCRYPTION_KEY`, 32 bytes), IV aleatório de 12 bytes, tag de autenticação GCM, versionamento (`SMTP_ENCRYPTION_KEY_ID` com suporte a chave anterior para rotação) e AAD vinculado ao tenant (`${companyId}:smtp_pass`), com comportamento fail-closed caso a chave esteja ausente ou inválida.
+  - Endpoints de SMTP próprio (`PUT /companies/me/smtp`, `POST /companies/me/smtp/test`, `DELETE /companies/me/smtp`) são restritos a `company_admin` (bloqueados em contas `personal` CPF), protegidos por `rateLimitProfiles.sensitive`, exigem reconfirmação de `currentPassword` para gravação, aceitam apenas provedores do catálogo fechado `SMTP_PROVIDERS` (anti-SSRF — `src/lib/nodemailer/smtpProviders.ts`), nunca devolvem ciphertext/IV/tag/senha nas respostas (`serializeCompanySafe`) ou exports LGPD, e têm remoção imediata na revogação, desativação da empresa ou rotina `runLgpdRetentionCleanup()`.
+  - Códigos OTP e notificações institucionais continuam sempre usando exclusivamente o SMTP da plataforma; o SMTP próprio da empresa atua apenas no envio de NFs/cobranças da unidade com texto-base padronizado e protegido contra edição livre.
 
 ---
 
