@@ -1770,6 +1770,125 @@ describe("In-App Personal Workspace for Existing CNPJ User & Workspace Switching
         );
     });
 
+    it("preserves personal CPF workspace link when updating a business user's company", async () => {
+        const [companyAdminRole] = await db
+            .select({ id: roles.id })
+            .from(roles)
+            .where(eq(roles.name, "company_admin"))
+            .limit(1);
+        expect(companyAdminRole).toBeTruthy();
+
+        const compAdminCpf = makeValidCpf(`95${suffix}`);
+        const compAdminPasswordHash = await hashPassword(colabPassword);
+        const [tempCompanyAdmin] = await db
+            .insert(users)
+            .values({
+                id: uuidv7(),
+                name: "Comp",
+                surname: "Admin",
+                username: `comp.adm.${suffix}`,
+                email: `comp.adm.${suffix}@example.test`,
+                emailVerified: true,
+                password: compAdminPasswordHash,
+                roleId: companyAdminRole.id,
+                primaryCompanyId: employerCompanyId,
+                cpf: compAdminCpf,
+                active: true,
+                passwordChangeRequired: false,
+                tokenVersion: 1,
+            })
+            .returning();
+
+        const companyAdminToken = app.jwt.sign({
+            id: tempCompanyAdmin.id,
+            role: "company_admin",
+            cpf: compAdminCpf,
+            tv: 1,
+            acessNow: new Date().toISOString(),
+        });
+
+        try {
+            await db.insert(userCompanies).values({
+                userId: tempCompanyAdmin.id,
+                companyId: employerCompanyId,
+                isDefault: true,
+            });
+
+            const updateRes = await app.inject({
+                method: "PATCH",
+                url: `/companies/users/${colabUserId}`,
+                remoteAddress: "198.51.100.244",
+                headers: {
+                    Authorization: `Bearer ${companyAdminToken}`,
+                    "x-company-id": employerCompanyId,
+                },
+                payload: {
+                    companyId: employerBranchCompanyId,
+                },
+            });
+            expect(updateRes.statusCode).toBe(200);
+            expect(updateRes.json().user.primaryCompanyId).toBe(
+                employerBranchCompanyId,
+            );
+
+            const meRes = await app.inject({
+                method: "GET",
+                url: "/companies/me",
+                remoteAddress: "198.51.100.244",
+                headers: { Authorization: `Bearer ${colabToken}` },
+            });
+            expect(meRes.statusCode).toBe(200);
+            const companyIds = meRes
+                .json()
+                .companies.map((c: { id: string }) => c.id);
+            expect(companyIds).toContain(employerBranchCompanyId);
+            expect(companyIds).toContain(colabPersonalCompanyId);
+            expect(companyIds).not.toContain(employerCompanyId);
+
+            const linksAfterSwitch = await db
+                .select({ companyId: userCompanies.companyId })
+                .from(userCompanies)
+                .where(eq(userCompanies.userId, colabUserId));
+            expect(linksAfterSwitch).toHaveLength(2);
+            expect(linksAfterSwitch.map((l) => l.companyId)).toContain(
+                colabPersonalCompanyId,
+            );
+
+            // Restaura vínculo para matriz para manter estado inicial do teste de anonimização
+            const restoreRes = await app.inject({
+                method: "PATCH",
+                url: `/companies/users/${colabUserId}`,
+                remoteAddress: "198.51.100.244",
+                headers: {
+                    Authorization: `Bearer ${companyAdminToken}`,
+                    "x-company-id": employerCompanyId,
+                },
+                payload: {
+                    companyId: employerCompanyId,
+                },
+            });
+            expect(restoreRes.statusCode).toBe(200);
+
+            const linksAfterRestore = await db
+                .select({ companyId: userCompanies.companyId })
+                .from(userCompanies)
+                .where(eq(userCompanies.userId, colabUserId));
+            expect(linksAfterRestore).toHaveLength(2);
+            expect(linksAfterRestore.map((l) => l.companyId)).toContain(
+                colabPersonalCompanyId,
+            );
+        } finally {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            await db
+                .delete(auditLogs)
+                .where(eq(auditLogs.actorId, tempCompanyAdmin.id));
+            await db
+                .delete(userCompanies)
+                .where(eq(userCompanies.userId, tempCompanyAdmin.id));
+            await db.delete(users).where(eq(users.id, tempCompanyAdmin.id));
+        }
+    });
+
     it("anonymizes user and personal CPF company without touching the employer CNPJ company", async () => {
         const anonRes = await app.inject({
             method: "POST",

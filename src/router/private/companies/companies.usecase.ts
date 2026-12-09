@@ -14,7 +14,7 @@ import {
 import { cnpjClean, cnpjValidate, maskTenantDocument } from "@/utils/checkCnpj";
 import { cpfClean, cpfValidateNormal } from "@/utils/checkCpf";
 import { generateNick, slugifyCompanyName } from "@/utils/createNick";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type {
     CreateMotherCompanyInput,
@@ -876,15 +876,41 @@ export async function usecaseUpdateCompanyUser(
 
     await db.transaction(async (tx) => {
         if (data.companyId !== undefined) {
-            const { userCompanies: userCompaniesTable } = await import("@/database/schema/schema");
+            // Preserva vínculos de espaços pessoais (account_type = 'personal') ao trocar a empresa PJ.
+            const personalCompanyIds = tx
+                .select({ id: companies.id })
+                .from(companies)
+                .where(eq(companies.accountType, "personal"));
             await tx
-                .delete(userCompaniesTable)
-                .where(eq(userCompaniesTable.userId, targetUserId));
-            await tx.insert(userCompaniesTable).values({
-                userId: targetUserId,
-                companyId: data.companyId,
-                isDefault: true,
-            });
+                .delete(userCompanies)
+                .where(
+                    and(
+                        eq(userCompanies.userId, targetUserId),
+                        notInArray(userCompanies.companyId, personalCompanyIds),
+                    ),
+                );
+            const [existingTargetLink] = await tx
+                .select({ id: userCompanies.id })
+                .from(userCompanies)
+                .where(
+                    and(
+                        eq(userCompanies.userId, targetUserId),
+                        eq(userCompanies.companyId, data.companyId),
+                    ),
+                )
+                .limit(1);
+            if (existingTargetLink) {
+                await tx
+                    .update(userCompanies)
+                    .set({ isDefault: true })
+                    .where(eq(userCompanies.id, existingTargetLink.id));
+            } else {
+                await tx.insert(userCompanies).values({
+                    userId: targetUserId,
+                    companyId: data.companyId,
+                    isDefault: true,
+                });
+            }
         }
 
         if (Object.keys(updates).length > 0 || data.password !== undefined) {

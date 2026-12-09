@@ -3,6 +3,13 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.19.2] - 2026-12-09
+
+- **Preservação de vínculo de Espaço Pessoal (CPF) ao editar empresa de usuário (`src/router/private/companies/companies.usecase.ts`):**
+  - `usecaseUpdateCompanyUser` passa a remover apenas vínculos não pessoais (`notInArray` sobre `account_type = 'personal'`) e evitar duplicidade ao atualizar `user_companies`, impedindo que a troca de empresa PJ remova o acesso ao espaço pessoal do usuário.
+- **Testes (`src/tests/personalAccount.test.ts`):**
+  - Adicionado teste de integração validando a troca de empresa PJ via `PATCH /companies/users/:id` com preservação integral do vínculo `personal` em `user_companies` e `GET /companies/me`.
+
 ## [0.19.1] - 2026-12-08
 
 - **Hardening de autenticação pré-validação (`src/router/private/**`):**
