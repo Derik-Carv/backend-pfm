@@ -126,11 +126,12 @@ export async function validateNfPdf(file: File, data: NfCreateInput) {
 
         const pdfValues = {
             numberNf: extractTextValue(text, "NÚMERO DA NFS-e", /\s*(\d+)/),
-            acessKey: extractTextValue(
-                text,
-                "CHAVE DE ACESSO DA NFS-e",
-                /\s*(\d{44,50})(?!\d)/,
-            ),
+            acessKey:
+                extractTextValue(
+                    text,
+                    "CHAVE DE ACESSO DA NFS-e",
+                    /\s*([A-Za-z0-9]{50}|[A-Za-z0-9]{44})(?![A-Za-z0-9])/,
+                )?.toUpperCase() ?? null,
             emissionDate: normalizePdfDate(
                 extractTextValue(
                     text,
@@ -153,10 +154,16 @@ export async function validateNfPdf(file: File, data: NfCreateInput) {
             const pdfValue = pdfValues[field];
             const sentValue = data[field];
 
+            const mismatch =
+                field === "acessKey"
+                    ? String(sentValue).trim().toUpperCase() !==
+                      String(pdfValue).trim().toUpperCase()
+                    : String(sentValue) !== String(pdfValue);
+
             if (
                 pdfValue === null ||
                 (typeof pdfValue === "number" && Number.isNaN(pdfValue)) ||
-                String(sentValue) !== String(pdfValue)
+                mismatch
             ) {
                 return [{ field, sentValue, pdfValue }];
             }

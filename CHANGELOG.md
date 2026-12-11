@@ -3,6 +3,14 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.19.3] - 2026-12-10
+
+- **Chave de acesso NFS-e/DANFSe v2.0 alfanumérica (`src/router/private/NF/nf.schemas.ts`, `create/createNf.pdf.ts`, `create/createNf.usecase.ts`):**
+  - Atualizado `nfAccessKeySchema` para aceitar chaves alfanuméricas de `44` ou `50` caracteres (`[A-Za-z0-9]`).
+  - Atualizado o extrator/validador de PDF (`createNf.pdf.ts`) e a normalização no cadastro (`createNf.usecase.ts`) para capturar integralmente chaves alfanuméricas (ex.: sufixos como `...HWO0` na DANFSe v2.0), normalizando para maiúsculas na comparação e persistência.
+- **Testes (`src/tests/security.test.ts`):**
+  - Adicionada cobertura para chaves alfanuméricas de `44` e `50` caracteres e rejeição de chaves truncadas (`46` dígitos) ou com símbolos.
+
 ## [0.19.2] - 2026-12-09
 
 - **Preservação de vínculo de Espaço Pessoal (CPF) ao editar empresa de usuário (`src/router/private/companies/companies.usecase.ts`):**

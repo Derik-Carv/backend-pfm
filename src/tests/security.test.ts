@@ -20,6 +20,7 @@ import {
 import { hasTenantAccess, isValidUuid } from "@/lib/tenant";
 import { assertValidPdfBuffer } from "@/router/private/NF/create/createNf.pdf";
 import {
+    nfAccessKeySchema,
     nfCreateBaseSchema,
     sendEmailNfSchema,
 } from "@/router/private/NF/nf.schemas";
@@ -150,6 +151,32 @@ describe("Critical Input Schemas", () => {
             details: "Detalhes",
         });
         expect("id" in serviceParsed).toBe(false);
+    });
+
+    it("accepts 44/50-char alphanumeric DANFSe v2.0 access keys and rejects truncated or symbol inputs", () => {
+        // Real 50-char DANFSe v2.0 key format (digits + trailing alphanumeric code)
+        expect(
+            nfAccessKeySchema.safeParse(
+                "1502400226703647900019700000000000172612700006HWO0",
+            ).success,
+        ).toBe(true);
+        // 44-char alphanumeric NF-e key format (Reforma Tributária / NT)
+        expect(
+            nfAccessKeySchema.safeParse(
+                "35261212345678000195550010000000151A2B3C4D5E",
+            ).success,
+        ).toBe(true);
+        // Rejects truncated 46-char key, spaces, and path-traversal chars
+        expect(
+            nfAccessKeySchema.safeParse(
+                "1502400226703647900019700000000000172612700006",
+            ).success,
+        ).toBe(false);
+        expect(
+            nfAccessKeySchema.safeParse(
+                "../400226703647900019700000000000172612700006HWO0",
+            ).success,
+        ).toBe(false);
     });
 
     it("enforces password length bounds consistently", () => {

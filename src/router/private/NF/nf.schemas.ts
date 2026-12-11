@@ -1,8 +1,12 @@
 import { z } from "zod";
 
 export const nfAccessKeySchema = z.union([
-    z.string().regex(/^\d{44}$/, "A chave deve conter 44 dígitos"),
-    z.string().regex(/^\d{50}$/, "A chave deve conter 50 dígitos"),
+    z
+        .string()
+        .regex(/^[A-Za-z0-9]{44}$/, "A chave deve conter 44 caracteres alfanuméricos"),
+    z
+        .string()
+        .regex(/^[A-Za-z0-9]{50}$/, "A chave deve conter 50 caracteres alfanuméricos"),
 ]);
 
 const nfMultipartExample = JSON.stringify(

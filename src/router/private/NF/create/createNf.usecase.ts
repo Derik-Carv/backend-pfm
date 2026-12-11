@@ -62,10 +62,12 @@ export function injejctCreateNf({
             }
         }
 
+        const normalizedAccessKey = data.acessKey.trim().toUpperCase();
+
         const validNumber = await nf.findNfNumber(data.numberNf, [targetCompanyId]);
         if (validNumber) throw new Error("NF_NUMBER_EXIST");
 
-        const validAcessKey = await nf.findAcessKey(data.acessKey);
+        const validAcessKey = await nf.findAcessKey(normalizedAccessKey);
         if (validAcessKey) throw new Error("ACESS_KEY_EXIST");
 
         if (!(file instanceof File)) {
@@ -107,7 +109,7 @@ export function injejctCreateNf({
                 file,
                 targetCompanyId,
                 validType.name,
-                data.acessKey,
+                normalizedAccessKey,
             );
         } catch {
             throw new Error("ERROR_UPDATE_FILE");
@@ -120,7 +122,7 @@ export function injejctCreateNf({
             newNf = await nf.create({
                 typeId: data.typeId,
                 numberNf: data.numberNf,
-                acessKey: data.acessKey,
+                acessKey: normalizedAccessKey,
                 thirdPartyClientId: data.thirdPartyClientId,
                 emissionDate: data.emissionDate,
                 totalValue: data.totalValue.toFixed(2),
