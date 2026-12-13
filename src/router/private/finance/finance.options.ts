@@ -19,6 +19,9 @@ import {
     entriesListResponseSchema,
     exportReportQuerySchema,
     idParamsSchema,
+    importCommitBodySchema,
+    importCommitResponseSchema,
+    importPreviewResponseSchema,
     listCounterpartiesQuerySchema,
     listEntriesQuerySchema,
     reverseSettlementBodySchema,
@@ -320,6 +323,45 @@ export const exportReportOptions = {
             403: errorResponseSchema,
             429: errorResponseSchema,
             500: errorResponseSchema,
+        },
+    },
+};
+
+export const downloadImportTemplateOptions = {
+    schema: {
+        tags: ["Finance"],
+        summary: "Baixar planilha modelo CSV para importação financeira",
+        response: {
+            401: errorResponseSchema,
+            403: errorResponseSchema,
+            500: errorResponseSchema,
+        },
+    },
+};
+
+export const previewImportEntriesOptions = {
+    schema: {
+        tags: ["Finance"],
+        summary: "Pré-visualizar e validar planilha CSV (Padrão PFM ou Fatura Nubank) antes de importar",
+        response: {
+            200: importPreviewResponseSchema,
+            ...standardErrors,
+        },
+    },
+};
+
+export const commitImportEntriesOptions = {
+    config: {
+        rateLimit: rateLimitProfiles.sensitive,
+    },
+    schema: {
+        tags: ["Finance"],
+        summary: "Confirmar importação em lote de lançamentos financeiros validados",
+        body: importCommitBodySchema,
+        response: {
+            201: importCommitResponseSchema,
+            200: importCommitResponseSchema,
+            ...standardErrors,
         },
     },
 };

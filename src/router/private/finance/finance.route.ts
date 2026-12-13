@@ -29,12 +29,14 @@ import {
     agingReportOptions,
     cancelEntryOptions,
     cashflowReportOptions,
+    commitImportEntriesOptions,
     createAccountOptions,
     createCategoryOptions,
     createCostCenterOptions,
     createEntryFromServiceOptions,
     createEntryOptions,
     deleteBoletoOptions,
+    downloadImportTemplateOptions,
     exportReportOptions,
     getBoletoOptions,
     getEntryOptions,
@@ -44,6 +46,7 @@ import {
     listCounterpartiesOptions,
     listEntriesOptions,
     listEntryRemindersOptions,
+    previewImportEntriesOptions,
     reverseSettlementOptions,
     sendEntryReminderNowOptions,
     settleEntryOptions,
@@ -62,6 +65,11 @@ import {
     updateEntryReminderController,
     uploadEntryBoletoController,
 } from "./financeReminders.controller";
+import {
+    commitImportEntriesController,
+    downloadImportTemplateController,
+    previewImportEntriesController,
+} from "./financeImport.controller";
 
 export async function financeRoutes(app: FastifyInstance) {
     app.addHook("onRequest", authMiddleware);
@@ -180,6 +188,21 @@ export async function financeRoutes(app: FastifyInstance) {
             "/reports/export",
             exportReportOptions,
             exportReportController,
+        );
+        writeRoutes.get(
+            "/entries-import/template",
+            downloadImportTemplateOptions,
+            downloadImportTemplateController,
+        );
+        writeRoutes.post(
+            "/entries-import/preview",
+            previewImportEntriesOptions,
+            previewImportEntriesController,
+        );
+        writeRoutes.post(
+            "/entries-import/commit",
+            commitImportEntriesOptions,
+            commitImportEntriesController,
         );
     });
 }

@@ -669,3 +669,70 @@ export const sendReminderNowResponseSchema = z.object({
     recipientMasked: z.string().optional(),
     messageId: z.string().nullable().optional(),
 });
+
+// ---------------- Spreadsheet Import ----------------
+export const importSourceFormatEnum = z.enum(["pfm_standard", "nubank_invoice"]);
+
+export const importPreviewRowSchema = z.object({
+    rowNumber: z.number().int().positive(),
+    status: z.enum(["valid", "error", "skipped"]),
+    reason: z.string().nullable(),
+    entryType: entryTypeEnum,
+    description: z.string(),
+    amountCents: z.number().int().nonnegative(),
+    competenceDate: isoDateSchema,
+    issueDate: isoDateSchema,
+    dueDate: isoDateSchema,
+    categoryId: uuidSchema.nullable(),
+    categoryCode: z.string().nullable(),
+    categoryName: z.string().nullable(),
+    costCenterId: uuidSchema.nullable(),
+    costCenterCode: z.string().nullable(),
+    counterpartyName: z.string().nullable(),
+    documentNumber: z.string().nullable(),
+    notes: z.string().nullable(),
+});
+
+export const importPreviewResponseSchema = z.object({
+    message: z.string(),
+    detectedFormat: z.enum(["pfm_standard", "nubank_invoice", "unknown"]),
+    fileName: z.string(),
+    suggestedDueDate: isoDateSchema.nullable(),
+    headerErrors: z.array(z.string()),
+    summary: z.object({
+        totalRows: z.number().int().nonnegative(),
+        validCount: z.number().int().nonnegative(),
+        errorCount: z.number().int().nonnegative(),
+        skippedCount: z.number().int().nonnegative(),
+        totalAmountCents: z.number().int().nonnegative(),
+    }),
+    rows: z.array(importPreviewRowSchema),
+});
+
+export const importCommitEntrySchema = z.object({
+    entryType: entryTypeEnum,
+    description: z.string().trim().min(2).max(240),
+    amountCents: positiveCentsSchema,
+    competenceDate: isoDateSchema,
+    issueDate: isoDateSchema,
+    dueDate: isoDateSchema,
+    categoryId: uuidSchema,
+    costCenterId: uuidSchema.nullable().optional(),
+    clientId: uuidSchema.nullable().optional(),
+    counterpartyName: z.string().trim().max(120).nullable().optional(),
+    documentNumber: z.string().trim().max(80).nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+});
+
+export const importCommitBodySchema = z.object({
+    sourceFormat: importSourceFormatEnum,
+    fileName: z.string().trim().min(1).max(180),
+    entries: z.array(importCommitEntrySchema).min(1).max(500),
+});
+
+export const importCommitResponseSchema = z.object({
+    message: z.string(),
+    importedCount: z.number().int().positive(),
+    totalAmountCents: z.number().int().positive(),
+    entries: z.array(entryResponseSchema),
+});

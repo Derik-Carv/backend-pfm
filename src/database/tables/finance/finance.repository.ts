@@ -3067,4 +3067,314 @@ export class FinanceRepository {
 
         return rows;
     }
+
+    async importEntriesBatch(input: {
+        companyId: string;
+        accountType: "business" | "personal";
+        userId: string;
+        idempotencyKey: string;
+        endpoint: string;
+        rawPayloadForHash: unknown;
+        items: Array<{
+            entryType: EntryType;
+            description: string;
+            amountCents: number;
+            competenceDate: string;
+            issueDate: string;
+            dueDate: string;
+            categoryId: string;
+            costCenterId?: string | null;
+            clientId?: string | null;
+            counterpartyName?: string | null;
+            documentNumber?: string | null;
+            notes?: string | null;
+        }>;
+    }) {
+        const requestHash = hashIdempotencyPayload(input.rawPayloadForHash);
+
+        try {
+            return await db.transaction(async (tx) => {
+                const [existingIdemp] = await tx
+                    .select()
+                    .from(financialIdempotencyKeys)
+                    .where(
+                        and(
+                            eq(financialIdempotencyKeys.companyId, input.companyId),
+                            eq(financialIdempotencyKeys.endpoint, input.endpoint),
+                            eq(
+                                financialIdempotencyKeys.idempotencyKey,
+                                input.idempotencyKey,
+                            ),
+                        ),
+                    )
+                    .limit(1);
+
+                if (existingIdemp) {
+                    if (existingIdemp.requestHash !== requestHash) {
+                        throw new FinanceDomainError(
+                            409,
+                            "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD",
+                            "Chave de idempotência já utilizada para outra importação.",
+                        );
+                    }
+                    return {
+                        replayed: true,
+                        statusCode: existingIdemp.responseStatus,
+                        payload: JSON.parse(existingIdemp.responseBody) as {
+                            message: string;
+                            importedCount: number;
+                            totalAmountCents: number;
+                            entries: ReturnType<typeof serializeEntry>[];
+                        },
+                    };
+                }
+
+                await ensureDefaultFinancialCategories(
+                    input.companyId,
+                    tx,
+                    input.accountType,
+                );
+
+                const uniqueCategoryIds = [
+                    ...new Set(input.items.map((item) => item.categoryId)),
+                ];
+                const categoryRows = await tx
+                    .select({
+                        id: financialCategories.id,
+                        code: financialCategories.code,
+                        name: financialCategories.name,
+                    })
+                    .from(financialCategories)
+                    .where(
+                        and(
+                            inArray(financialCategories.id, uniqueCategoryIds),
+                            eq(financialCategories.companyId, input.companyId),
+                            eq(financialCategories.active, true),
+                        ),
+                    );
+                const categoryMap = new Map(categoryRows.map((c) => [c.id, c]));
+                if (categoryMap.size !== uniqueCategoryIds.length) {
+                    throw new FinanceDomainError(
+                        404,
+                        "CATEGORY_NOT_FOUND",
+                        "Uma ou mais categorias selecionadas são inválidas ou inativas para esta conta.",
+                    );
+                }
+
+                const uniqueCostCenterIds = [
+                    ...new Set(
+                        input.items
+                            .map((item) => item.costCenterId)
+                            .filter((v): v is string => Boolean(v)),
+                    ),
+                ];
+                const costCenterMap = new Map<
+                    string,
+                    { id: string; code: string; name: string }
+                >();
+                if (uniqueCostCenterIds.length > 0) {
+                    const ccRows = await tx
+                        .select({
+                            id: costCenters.id,
+                            code: costCenters.code,
+                            name: costCenters.name,
+                        })
+                        .from(costCenters)
+                        .where(
+                            and(
+                                inArray(costCenters.id, uniqueCostCenterIds),
+                                eq(costCenters.companyId, input.companyId),
+                                eq(costCenters.active, true),
+                            ),
+                        );
+                    for (const cc of ccRows) {
+                        costCenterMap.set(cc.id, cc);
+                    }
+                    if (costCenterMap.size !== uniqueCostCenterIds.length) {
+                        throw new FinanceDomainError(
+                            404,
+                            "COST_CENTER_NOT_FOUND",
+                            "Um ou mais centros de custo selecionados são inválidos ou inativos.",
+                        );
+                    }
+                }
+
+                const uniqueClientIds = [
+                    ...new Set(
+                        input.items
+                            .map((item) => item.clientId)
+                            .filter((v): v is string => Boolean(v)),
+                    ),
+                ];
+                const clientMap = new Map<
+                    string,
+                    {
+                        id: string;
+                        tradeName: string;
+                        registeredCompanyName: string;
+                        cpf: string | null;
+                        cnpj: string | null;
+                    }
+                >();
+                if (uniqueClientIds.length > 0) {
+                    const clientRows = await tx
+                        .select({
+                            id: clients.id,
+                            tradeName: clients.tradeName,
+                            registeredCompanyName: clients.registeredCompanyName,
+                            cpf: clients.cpf,
+                            cnpj: clients.cnpj,
+                        })
+                        .from(clients)
+                        .where(
+                            and(
+                                inArray(clients.id, uniqueClientIds),
+                                eq(clients.companyId, input.companyId),
+                                eq(clients.active, true),
+                            ),
+                        );
+                    for (const cl of clientRows) {
+                        clientMap.set(cl.id, cl);
+                    }
+                    if (clientMap.size !== uniqueClientIds.length) {
+                        throw new FinanceDomainError(
+                            404,
+                            "CLIENT_NOT_FOUND",
+                            "Um ou mais clientes/fornecedores selecionados são inválidos ou inativos.",
+                        );
+                    }
+                }
+
+                const today = todayIsoBrazil();
+                const valuesToInsert: Array<
+                    typeof financialEntries.$inferInsert
+                > = [];
+                let totalAmountCents = 0;
+
+                for (let idx = 0; idx < input.items.length; idx++) {
+                    const item = input.items[idx];
+                    const amountCentsBig = runMonetaryCalculation(() =>
+                        intToCents(item.amountCents, { positive: true }),
+                    );
+                    totalAmountCents += item.amountCents;
+
+                    const clientRow = item.clientId
+                        ? clientMap.get(item.clientId) ?? null
+                        : null;
+                    const resolvedCounterpartyName = clientRow
+                        ? clientRow.tradeName || clientRow.registeredCompanyName
+                        : (item.counterpartyName?.trim() || null);
+                    const resolvedCounterpartyDocument = clientRow
+                        ? clientRow.cnpj || clientRow.cpf || null
+                        : null;
+
+                    const status = item.dueDate < today ? "overdue" : "pending";
+
+                    valuesToInsert.push({
+                        companyId: input.companyId,
+                        entryType: item.entryType,
+                        status,
+                        description: item.description,
+                        documentNumber: item.documentNumber?.trim() || null,
+                        notes: item.notes?.trim() || null,
+                        clientId: clientRow?.id ?? null,
+                        counterpartyName: resolvedCounterpartyName,
+                        counterpartyDocument: resolvedCounterpartyDocument,
+                        serviceId: null,
+                        nfId: null,
+                        categoryId: item.categoryId,
+                        costCenterId: item.costCenterId ?? null,
+                        competenceDate: item.competenceDate,
+                        issueDate: item.issueDate,
+                        dueDate: item.dueDate,
+                        paidAt: null,
+                        originalAmountCents: amountCentsBig,
+                        discountCents: 0n,
+                        interestCents: 0n,
+                        fineCents: 0n,
+                        netAmountCents: amountCentsBig,
+                        settledAmountCents: 0n,
+                        installmentNumber: 1,
+                        totalInstallments: 1,
+                        installmentGroupId: null,
+                        isIntercompany: false,
+                        counterpartyCompanyId: null,
+                        createdBy: input.userId,
+                        idempotencyKey: `${input.idempotencyKey.slice(0, 100)}:imp:${idx + 1}`,
+                    });
+                }
+
+                const inserted = await tx
+                    .insert(financialEntries)
+                    .values(valuesToInsert)
+                    .returning();
+
+                const serialized = inserted.map((row) => {
+                    const cat = categoryMap.get(row.categoryId);
+                    const cc = row.costCenterId
+                        ? costCenterMap.get(row.costCenterId)
+                        : undefined;
+                    return serializeEntry(row, {
+                        categoryCode: cat?.code ?? null,
+                        categoryName: cat?.name ?? null,
+                        costCenterName: cc?.name ?? null,
+                    });
+                });
+
+                const responsePayload = {
+                    message: `${serialized.length} lançamento(s) importado(s) com sucesso.`,
+                    importedCount: serialized.length,
+                    totalAmountCents,
+                    entries: serialized,
+                };
+
+                await tx.insert(financialIdempotencyKeys).values({
+                    companyId: input.companyId,
+                    endpoint: input.endpoint,
+                    idempotencyKey: input.idempotencyKey,
+                    requestHash,
+                    responseStatus: 201,
+                    responseBody: JSON.stringify(responsePayload),
+                    createdBy: input.userId,
+                });
+
+                return {
+                    replayed: false,
+                    statusCode: 201,
+                    payload: responsePayload,
+                };
+            });
+        } catch (err) {
+            if (getPgUniqueViolationConstraint(err)) {
+                const [existingIdemp] = await db
+                    .select()
+                    .from(financialIdempotencyKeys)
+                    .where(
+                        and(
+                            eq(financialIdempotencyKeys.companyId, input.companyId),
+                            eq(financialIdempotencyKeys.endpoint, input.endpoint),
+                            eq(
+                                financialIdempotencyKeys.idempotencyKey,
+                                input.idempotencyKey,
+                            ),
+                        ),
+                    )
+                    .limit(1);
+
+                if (existingIdemp && existingIdemp.requestHash === requestHash) {
+                    return {
+                        replayed: true,
+                        statusCode: existingIdemp.responseStatus,
+                        payload: JSON.parse(existingIdemp.responseBody) as {
+                            message: string;
+                            importedCount: number;
+                            totalAmountCents: number;
+                            entries: ReturnType<typeof serializeEntry>[];
+                        },
+                    };
+                }
+            }
+            throw err;
+        }
+    }
 }

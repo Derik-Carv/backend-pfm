@@ -3,6 +3,16 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.22.0] - 2026-12-13
+
+- **Importação em lote via Planilha `.xlsx` / `.csv` e Fatura Nubank (`src/lib/finance/xlsxImport.ts`, `src/lib/finance/csvImport.ts`, `src/router/private/finance/financeImport.controller.ts`, `src/database/tables/finance/finance.repository.ts`):**
+  - Novos endpoints `GET /finance/entries-import/template`, `POST /finance/entries-import/preview` e `POST /finance/entries-import/commit` restritos a `company_admin` e `finance`, com pré-validação completa e commit transacional idempotente via `Idempotency-Key`.
+  - Geração nativa OOXML `.xlsx` com 2 abas (`Lancamentos` com colunas `A–J` reais na linha 1 entre `OBRIGATORIO` e `OPCIONAL`; `Instrucoes_e_Codigos` com categorias e centros de custo ativos do próprio tenant) com headers `Cache-Control: private, no-store` e `X-Content-Type-Options: nosniff`.
+  - Leitura híbrida de `.xlsx` (sem dependências externas, suporte a datas seriais e sharedStrings) e `.csv` (padrão PFM ou fatura Nubank `date,title,amount`), com limite de 2 MB / 500 linhas.
+- **Defesa contra ataques via arquivos e isolamento multi-tenant (`src/lib/finance/xlsxImport.ts`, `src/tests/financeImport.test.ts`):**
+  - Bloqueio de Zip-Bomb (`<= 200` entradas ZIP, `<= 5 MB` por entrada, `<= 10 MB` descompactados), declarações XML `<!DOCTYPE>`/`<!ENTITY>` (XXE) e `Zip-Slip` (`..`, `/`, `\`, byte NUL), além de neutralização de Formula Injection no CSV e validação cross-tenant de categorias/centros no commit.
+  - Nova suíte `src/tests/financeImport.test.ts` cobrindo formato, round-trip, anti-vazamento, IDOR e ataques de arquivo (`79 pass, 0 fail`).
+
 ## [0.21.1] - 2026-12-13
 
 - **Ajuste de Rate Limit (`src/policies/rateLimit.ts`):**
