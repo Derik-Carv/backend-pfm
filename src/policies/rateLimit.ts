@@ -14,17 +14,17 @@ export const rateLimitProfiles = {
         hook: "onRequest",
     },
     default: {
-        max: 60,
+        max: 240,
         timeWindow: "1 minute",
         hook: "onRequest", // check before checking the payload in fastify
     },
     standard: {
-        max: 60,
+        max: 240,
         timeWindow: "1 minute",
         hook: "onRequest",
     },
     advanced: {
-        max: 120,
+        max: 300,
         timeWindow: "1 minute",
         hook: "onRequest",
     },

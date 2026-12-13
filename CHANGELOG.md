@@ -3,6 +3,13 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.21.1] - 2026-12-13
+
+- **Ajuste de Rate Limit (`src/policies/rateLimit.ts`):**
+  - Elevados os limites padrão/operacionais (`default` e `standard` de `60` para `240` req/min; `advanced` de `120` para `300` req/min) mantendo os perfis `sensitive` (`10/min`) e `auth` (`15/min`) restritos para evitar bloqueios `HTTP 429` em sequências rápidas de cancelamento ou baixa no Financeiro.
+- **Filtro `excludeCancelled` na listagem de títulos (`src/router/private/finance/finance.schemas.ts`, `src/database/tables/finance/finance.repository.ts`):**
+  - Adicionado parâmetro `excludeCancelled=true|false` em `GET /finance/entries` para ocultar títulos cancelados por padrão na tela sem impedir consultas explícitas com `status=cancelled` ou exibição opcional pelo usuário.
+
 ## [0.21.0] - 2026-12-13
 
 - **Comprovantes & Prestação de Contas (`src/router/private/receipts/`, `src/lib/fileMagic.ts`, `src/lib/zipBuilder.ts`, `src/lib/archivePath.ts`):**

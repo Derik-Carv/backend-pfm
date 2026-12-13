@@ -267,6 +267,8 @@ describe("Security Controls: Logger Redact & Zod Schemas", () => {
         expect(addMonthsIsoDateWithFixedDay("2026-01-15", 2, 31)).toBe("2026-03-31");
 
         expect(listEntriesQuerySchema.safeParse({ limit: 500 }).success).toBe(false);
+        expect(listEntriesQuerySchema.parse({ excludeCancelled: "true" }).excludeCancelled).toBe(true);
+        expect(listEntriesQuerySchema.parse({ excludeCancelled: "false" }).excludeCancelled).toBe(false);
     });
 
     it("validates real calendar dates, signed cents allowNegative, and locked entry updates (P1)", () => {
@@ -939,6 +941,64 @@ describe("Finance Module Phase 1 Integration (PostgreSQL + Fastify)", () => {
             },
         });
         expect(missingFlagCp.statusCode).toBe(400);
+
+        // Cancelled entry filtered by excludeCancelled=true unless status=cancelled
+        const cancelTargetCreate = await app.inject({
+            method: "POST",
+            url: "/finance/entries",
+            remoteAddress: "198.51.100.210",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `cancel-filter-${suffix}`,
+            },
+            payload: {
+                entryType: "payable",
+                description: `Titulo Cancelado Filtro ${suffix}`,
+                clientId: clientAId,
+                categoryId: revCat.id,
+                competenceDate: "2026-11-01",
+                issueDate: "2026-11-01",
+                dueDate: "2026-11-28",
+                originalAmountCents: 10000,
+            },
+        });
+        expect(cancelTargetCreate.statusCode).toBe(201);
+        const cancelTargetId = cancelTargetCreate.json().entries[0].id as string;
+
+        const cancelTargetRes = await app.inject({
+            method: "POST",
+            url: `/finance/entries/${cancelTargetId}/cancel`,
+            remoteAddress: "198.51.100.211",
+            headers: { authorization: `Bearer ${financeToken}` },
+            payload: { reason: "Cancelamento para teste de filtro" },
+        });
+        expect(cancelTargetRes.statusCode).toBe(200);
+
+        const listWithoutCancelled = await app.inject({
+            method: "GET",
+            url: "/finance/entries?excludeCancelled=true&limit=100",
+            remoteAddress: "198.51.100.212",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(listWithoutCancelled.statusCode).toBe(200);
+        expect(
+            listWithoutCancelled
+                .json()
+                .entries.some((e: { id: string }) => e.id === cancelTargetId),
+        ).toBe(false);
+
+        const listOnlyCancelled = await app.inject({
+            method: "GET",
+            url: "/finance/entries?excludeCancelled=true&status=cancelled&limit=100",
+            remoteAddress: "198.51.100.213",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(listOnlyCancelled.statusCode).toBe(200);
+        expect(
+            listOnlyCancelled
+                .json()
+                .entries.some((e: { id: string }) => e.id === cancelTargetId),
+        ).toBe(true);
 
         // P1: System category kind mutation blocked (409) and parentId cycle blocked (400)
         const sysCatPatch = await app.inject({

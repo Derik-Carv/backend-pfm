@@ -270,6 +270,10 @@ export const listEntriesQuerySchema = z.object({
         .enum(["true", "false"])
         .transform((v) => v === "true")
         .optional(),
+    excludeCancelled: z
+        .enum(["true", "false"])
+        .transform((v) => v === "true")
+        .optional(),
     search: z.string().trim().max(120).optional(),
 });
 

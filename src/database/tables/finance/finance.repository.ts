@@ -32,6 +32,7 @@ import {
     ilike,
     inArray,
     lte,
+    ne,
     or,
     sql,
 } from "drizzle-orm";
@@ -973,6 +974,7 @@ export class FinanceRepository {
             competenceFrom?: string;
             competenceTo?: string;
             excludeIntercompany?: boolean;
+            excludeCancelled?: boolean;
             search?: string;
         },
     ) {
@@ -983,6 +985,9 @@ export class FinanceRepository {
         }
         if (filters.status) {
             conditions.push(eq(financialEntries.status, filters.status));
+        }
+        if (filters.excludeCancelled && !filters.status) {
+            conditions.push(ne(financialEntries.status, "cancelled"));
         }
         if (filters.categoryId) {
             conditions.push(eq(financialEntries.categoryId, filters.categoryId));
