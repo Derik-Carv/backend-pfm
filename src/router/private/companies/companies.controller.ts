@@ -6,6 +6,7 @@ import type {
     UpdateCompanyInput,
     UpdateMyCompanySettingsInput,
     UpdateCompanySmtpInput,
+    SmtpPurposeQueryInput,
     CreateCompanyUserInput,
     UpdateCompanyUserInput,
 } from "./companies.schemas";
@@ -503,7 +504,10 @@ export async function updateCompanySmtpController(
             action: "company.smtp.configured",
             targetTable: "companies",
             targetId: updated.id,
-            metadata: { provider: request.body.provider },
+            metadata: {
+                provider: request.body.provider,
+                purpose: request.body.purpose ?? "default",
+            },
             ...extractRequestMeta(request),
         });
 
@@ -540,16 +544,17 @@ export async function updateCompanySmtpController(
 }
 
 export async function testCompanySmtpController(
-    request: FastifyRequest,
+    request: FastifyRequest<{ Querystring: SmtpPurposeQueryInput }>,
     reply: FastifyReply,
 ) {
+    const purpose = request.query?.purpose ?? "default";
     try {
         const companyId = request.tenant?.activeCompanyId;
         if (!companyId) {
             return reply.status(400).send({ message: "No active company context" });
         }
 
-        const result = await usecaseTestCompanySmtp(companyId);
+        const result = await usecaseTestCompanySmtp(companyId, purpose);
 
         void recordAuditLog({
             companyId,
@@ -558,12 +563,13 @@ export async function testCompanySmtpController(
             action: "company.smtp.tested",
             targetTable: "companies",
             targetId: companyId,
-            metadata: { provider: result.provider, ok: true },
+            metadata: { purpose, provider: result.provider, ok: true },
             ...extractRequestMeta(request),
         });
 
         return reply.status(200).send({
             message: "Conexão SMTP autenticada com sucesso!",
+            purpose: result.purpose,
             provider: result.provider,
             smtpUser: result.smtpUser,
         });
@@ -577,7 +583,7 @@ export async function testCompanySmtpController(
                 action: "company.smtp.tested",
                 targetTable: "companies",
                 targetId: companyId,
-                metadata: { ok: false, reason: String(error.message || "FAILED") },
+                metadata: { purpose, ok: false, reason: String(error.message || "FAILED") },
                 ...extractRequestMeta(request),
             });
         }
@@ -609,16 +615,17 @@ export async function testCompanySmtpController(
 }
 
 export async function removeCompanySmtpController(
-    request: FastifyRequest,
+    request: FastifyRequest<{ Querystring: SmtpPurposeQueryInput }>,
     reply: FastifyReply,
 ) {
+    const purpose = request.query?.purpose ?? "default";
     try {
         const companyId = request.tenant?.activeCompanyId;
         if (!companyId) {
             return reply.status(400).send({ message: "No active company context" });
         }
 
-        const updated = await usecaseRemoveCompanySmtp(companyId);
+        const updated = await usecaseRemoveCompanySmtp(companyId, purpose);
 
         void recordAuditLog({
             companyId: updated.id,
@@ -627,7 +634,7 @@ export async function removeCompanySmtpController(
             action: "company.smtp.removed",
             targetTable: "companies",
             targetId: updated.id,
-            metadata: { revokedByUser: true },
+            metadata: { purpose, revokedByUser: true },
             ...extractRequestMeta(request),
         });
 

@@ -108,6 +108,10 @@ export const companyResponseSchema = z.object({
     smtpUser: z.string().nullable().optional(),
     smtpConfigured: z.boolean().optional(),
     smtpUpdatedAt: z.date().nullable().optional(),
+    billingSmtpProvider: smtpProviderEnum.nullable().optional(),
+    billingSmtpUser: z.string().nullable().optional(),
+    billingSmtpConfigured: z.boolean().optional(),
+    billingSmtpUpdatedAt: z.date().nullable().optional(),
     motherId: z.string().uuid().nullable().optional(),
     active: z.boolean(),
     createdAt: z.date(),
@@ -186,8 +190,15 @@ export const singleCompanyUserResponseSchema = z.object({
     user: companyUserItemSchema,
 });
 
+export const smtpPurposeEnum = z.enum(["default", "billing"]);
+
+export const smtpPurposeQuerySchema = z.object({
+    purpose: smtpPurposeEnum.default("default"),
+});
+
 export const updateCompanySmtpBodySchema = z
     .object({
+        purpose: smtpPurposeEnum.default("default"),
         provider: smtpProviderEnum,
         smtpUser: z.string().trim().email().max(150).toLowerCase(),
         smtpPassword: z.string().min(4).max(200),
@@ -198,6 +209,7 @@ export const updateCompanySmtpBodySchema = z
 
 export const testCompanySmtpResponseSchema = z.object({
     message: z.string(),
+    purpose: smtpPurposeEnum.optional(),
     provider: smtpProviderEnum,
     smtpUser: z.string(),
 });
@@ -208,5 +220,7 @@ export type CreatePersonalCompanyInput = z.infer<typeof createPersonalCompanyBod
 export type UpdateCompanyInput = z.infer<typeof updateCompanyBodySchema>;
 export type UpdateMyCompanySettingsInput = z.infer<typeof updateMyCompanySettingsBodySchema>;
 export type UpdateCompanySmtpInput = z.infer<typeof updateCompanySmtpBodySchema>;
+export type SmtpPurpose = z.infer<typeof smtpPurposeEnum>;
+export type SmtpPurposeQueryInput = z.infer<typeof smtpPurposeQuerySchema>;
 export type CreateCompanyUserInput = z.infer<typeof createCompanyUserBodySchema>;
 export type UpdateCompanyUserInput = z.infer<typeof updateCompanyUserBodySchema>;

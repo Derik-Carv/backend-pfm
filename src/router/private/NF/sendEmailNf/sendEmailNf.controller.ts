@@ -5,6 +5,7 @@ import { ClientRepository } from "@/database/tables/clients/clients.repository";
 import { injejctSendEmailNf } from "./sendEmail.usecase";
 import { UsersRepository } from "@/database/tables/users/users.repository";
 import { extractRequestMeta, recordAuditLog } from "@/lib/lgpd/audit";
+import { maskEmailForAudit } from "@/lib/fileMagic";
 
 const usecaseSendEmailNf = injejctSendEmailNf({
     findNf: new NfRepository(),
@@ -37,6 +38,8 @@ export const sendEmailNfController = async (
             targetId: data.nfId ?? null,
             metadata: {
                 transportUsed: sendEmail.transportUsed,
+                messageId: sendEmail?.messageId ?? null,
+                recipientMasked: maskEmailForAudit(data.destinationEmail),
             },
             ...extractRequestMeta(request),
         });

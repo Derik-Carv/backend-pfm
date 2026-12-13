@@ -342,7 +342,7 @@ Todo módulo futuro envolvendo **contas a pagar/receber, fluxo de caixa, concili
 
 ## Diagnóstico Atual do Projeto (Status vs. Backlog de Hardening)
 
-*Estado atualizado em `2026-12-08` após revisão completa de segurança (produção em `v0.19.0`, anti-phishing em e-mails de NF, proteção de vínculos pessoais e backlog estrutural):*
+*Estado atualizado em `2026-12-13` após revisão geral de segurança (produção em `v0.19.2`, `v0.19.3` DANFSe v2.0 e novas implementações locais de Comprovantes/Recibos e Lembretes de Cobrança):*
 
 ### Controles implementados e verificados
 
@@ -375,8 +375,10 @@ Todo módulo futuro envolvendo **contas a pagar/receber, fluxo de caixa, concili
   - **Espaço Pessoal CPF in-app (`POST /companies/personal`, `auth.middleware.ts`, `clients`):** criação vinculada estritamente a `users.cpf`, bloqueio para `administrator`, elevação contextual de `role` para `company_admin` apenas dentro do próprio workspace CPF (excluindo `/companies/me` e `/companies/personal`), e `effectiveRole` respeitado em `/clients`.
   - **Sessão & Telemetria (`src/lib/jwt/jwt.ts`, `src/lib/infraMetrics.ts`, `frontend-pfm`):** TTL do JWT ajustado para `1h` com revalidação proativa no frontend e testes de rejeição de token expirado; correção de autofill e reuso de e-mail no fluxo OTP (`v0.16.1`); telemetria de RAM/cgroup/swap/disco restrita a `/admin/system`; Service Worker PWA (`public/sw.js`) limitado a estáticos same-origin sem header `Authorization`.
   - **Anti-Phishing & Configurações Comerciais (`v0.17.0` / `0023`):** template de e-mail de NF endurecido contra phishing e configurações de contato/PIX da empresa protegidas por tenant.
-  - **Incidente `user_companies` (`2026-12-08`):** restaurado vínculo órfão em produção e documentada na Consulta Obrigatória a regra de nunca remover vínculos `account_type = 'personal'` ao atualizar usuários empresariais.
-- Suíte de testes automatizados (`bun test`: **51 testes passando, 0 falhando** em `src/tests/finance.test.ts`, `src/tests/personalAccount.test.ts`, `src/tests/security.test.ts` e `src/tests/infra.test.ts`).
+  - **Incidente `user_companies` (`2026-12-08` / `v0.19.2`):** restaurado vínculo órfão em produção, corrigido `usecaseUpdateCompanyUser` para preservar vínculos `account_type = 'personal'` e documentada a regra na Consulta Obrigatória.
+  - **DANFSe v2.0 (`v0.19.3`):** suporte a chaves de acesso alfanuméricas de 44/50 caracteres sem relaxar validação de tamanho/formato.
+  - **Comprovantes de Despesas & Lembretes de Cobrança (`2026-12-13` / `0025_expense_receipts_and_billing_reminders.sql`):** upload de recibos (`/receipts`) validado estritamente por *magic bytes* em `src/lib/fileMagic.ts` (PDF `10 MB`, JPEG/PNG/WEBP `5 MB`), isolamento por tenant/colaborador, rate limit `sensitive` em criação/anexo/exportação ZIP (`src/lib/zipBuilder.ts`), conversão para Contas a Pagar restrita a `company_admin`/`finance`, e lembretes de cobrança/boleto (`src/lib/finance/billingReminders.ts`) com sanitização HTML/headers.
+- Suíte de testes automatizados (`bun test`: **72 testes passando, 0 falhando**, `736 expect()` em `src/tests/finance.test.ts`, `src/tests/personalAccount.test.ts`, `src/tests/security.test.ts`, `src/tests/infra.test.ts` e `src/tests/receiptsAndReminders.test.ts`).
 
 > **Aviso operacional de deploy (volume `nf_archives`):** Como o container de produção do backend executa como `USER bun`, se o volume `nf_archives` já existir na VM com dono `root:root`, execute `docker compose -f compose.yaml -f compose.production.yaml run --rm --user root backend chown -R bun:bun /usr/src/app/archives` e aplique a migration `drizzle/0019_user_token_version.sql` ao atualizar a produção.
 

@@ -64,3 +64,39 @@ export function buildSafeNfArchivePath(
         relativePath: path.relative(process.cwd(), absolutePath),
     };
 }
+
+export type TenantArchiveSubfolder = "receipts" | "boletos";
+export type TenantArchiveExtension = "pdf" | "jpg" | "png" | "webp";
+
+export function buildSafeTenantArchivePath(
+    companyId: string,
+    subfolder: TenantArchiveSubfolder,
+    fileId: string,
+    extension: TenantArchiveExtension,
+): {
+    absoluteDir: string;
+    absolutePath: string;
+    relativePath: string;
+} {
+    if (!isValidUuid(companyId)) {
+        throw new Error("INVALID_TENANT_FOR_ARCHIVE");
+    }
+
+    const safeKey = fileId.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!safeKey) {
+        throw new Error("INVALID_ARCHIVE_KEY");
+    }
+
+    const absoluteDir = path.resolve(ARCHIVE_ROOT, companyId, subfolder);
+    const absolutePath = path.resolve(absoluteDir, `${safeKey}.${extension}`);
+
+    if (!absolutePath.startsWith(`${ARCHIVE_ROOT}${path.sep}`)) {
+        throw new Error("INVALID_ARCHIVE_PATH");
+    }
+
+    return {
+        absoluteDir,
+        absolutePath,
+        relativePath: path.relative(process.cwd(), absolutePath),
+    };
+}

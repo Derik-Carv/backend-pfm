@@ -273,6 +273,14 @@ export const listEntriesQuerySchema = z.object({
     search: z.string().trim().max(120).optional(),
 });
 
+export const preSettledInstallmentSchema = z.object({
+    installmentNumber: z.number().int().min(1).max(60),
+    paidLate: z.boolean().default(false),
+    settledAt: isoDateSchema.optional(),
+    interestCents: nonNegativeCentsSchema.default(0),
+    fineCents: nonNegativeCentsSchema.default(0),
+});
+
 export const createEntryBodySchema = z
     .object({
         entryType: entryTypeEnum,
@@ -297,6 +305,14 @@ export const createEntryBodySchema = z
         installmentDueDay: z.number().int().min(1).max(31).nullable().optional(),
         isIntercompany: z.boolean().default(false),
         counterpartyCompanyId: uuidSchema.nullable().optional(),
+        preSettlement: z
+            .object({
+                affectAccountBalance: z.boolean().default(false),
+                accountId: uuidSchema.nullable().optional(),
+                paymentMethod: paymentMethodEnum.optional(),
+                installments: z.array(preSettledInstallmentSchema).min(1).max(60),
+            })
+            .optional(),
     })
     .superRefine((data, ctx) => {
         if (
@@ -309,6 +325,45 @@ export const createEntryBodySchema = z
                 message:
                     "Informe o dia do mês de vencimento (1 a 31) para lançamentos parcelados.",
             });
+        }
+        if (data.preSettlement) {
+            if (data.status === "draft") {
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["preSettlement"],
+                    message:
+                        "Não é possível pré-quitar parcelas ao salvar título como rascunho.",
+                });
+            }
+            if (
+                data.preSettlement.affectAccountBalance &&
+                (!data.preSettlement.accountId || !data.preSettlement.paymentMethod)
+            ) {
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["preSettlement", "accountId"],
+                    message:
+                        "Informe conta financeira e forma de pagamento para movimentar o saldo.",
+                });
+            }
+            const seen = new Set<number>();
+            for (const item of data.preSettlement.installments) {
+                if (item.installmentNumber > data.totalInstallments) {
+                    ctx.addIssue({
+                        code: "custom",
+                        path: ["preSettlement", "installments"],
+                        message: `Parcela ${item.installmentNumber} excede o total de ${data.totalInstallments} parcela(s).`,
+                    });
+                }
+                if (seen.has(item.installmentNumber)) {
+                    ctx.addIssue({
+                        code: "custom",
+                        path: ["preSettlement", "installments"],
+                        message: `Parcela ${item.installmentNumber} duplicada na pré-quitação.`,
+                    });
+                }
+                seen.add(item.installmentNumber);
+            }
         }
     });
 
@@ -433,6 +488,15 @@ export const entryResponseSchema = z.object({
     installmentGroupId: uuidSchema.nullable(),
     isIntercompany: z.boolean(),
     counterpartyCompanyId: uuidSchema.nullable(),
+    hasBoleto: z.boolean(),
+    boletoOriginalName: z.string().nullable(),
+    boletoDigitableLine: z.string().nullable(),
+    autoReminderEnabled: z.boolean(),
+    reminderEmail: z.string().nullable(),
+    reminderPausedAt: z.string().nullable(),
+    reminderPostDueDays: z.array(z.number().int().positive()),
+    reminderLastSentAt: z.string().nullable(),
+    reminderLastStage: z.string().nullable(),
     createdBy: uuidSchema,
     cancelledBy: uuidSchema.nullable(),
     cancelledAt: z.string().nullable(),
@@ -547,4 +611,57 @@ export const exportReportQuerySchema = z.object({
         .enum(["true", "false"])
         .transform((v) => v === "true")
         .optional(),
+});
+
+export const updateEntryReminderBodySchema = z.object({
+    autoReminderEnabled: z.boolean().optional(),
+    reminderEmail: z
+        .string()
+        .trim()
+        .email("E-mail de cobrança inválido")
+        .max(150)
+        .nullable()
+        .optional(),
+    paused: z.boolean().optional(),
+    postDueDays: z
+        .array(z.number().int().min(1).max(180))
+        .max(10)
+        .optional(),
+});
+
+export const sendReminderNowBodySchema = z.object({
+    stage: z.string().trim().min(1).max(32).optional(),
+    force: z.boolean().optional(),
+});
+
+export const reminderLogItemSchema = z.object({
+    id: uuidSchema,
+    entryId: uuidSchema,
+    stage: z.string(),
+    recipientMasked: z.string(),
+    messageId: z.string().nullable(),
+    transportUsed: z.enum(["company_smtp", "platform_smtp"]),
+    status: z.enum(["sent", "failed"]),
+    errorCode: z.string().nullable(),
+    sentAt: z.string(),
+});
+
+export const reminderLogsResponseSchema = z.object({
+    message: z.string(),
+    autoReminderEnabled: z.boolean(),
+    reminderEmail: z.string().nullable(),
+    reminderPausedAt: z.string().nullable(),
+    reminderPostDueDays: z.array(z.number().int().positive()),
+    nextStage: z.string().nullable(),
+    daysUntilNext: z.number().int().nullable(),
+    logs: z.array(reminderLogItemSchema),
+});
+
+export const sendReminderNowResponseSchema = z.object({
+    message: z.string(),
+    stage: z.string(),
+    skipped: z.boolean(),
+    transportUsed: z.enum(["company_smtp", "platform_smtp"]).optional(),
+    recipientMasked: z.string().optional(),
+    messageId: z.string().nullable().optional(),
 });

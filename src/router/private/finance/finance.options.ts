@@ -22,6 +22,9 @@ import {
     listCounterpartiesQuerySchema,
     listEntriesQuerySchema,
     reverseSettlementBodySchema,
+    reminderLogsResponseSchema,
+    sendReminderNowBodySchema,
+    sendReminderNowResponseSchema,
     serviceIdParamsSchema,
     settleEntryBodySchema,
     settlementMutationResponseSchema,
@@ -33,6 +36,7 @@ import {
     updateCategoryBodySchema,
     updateCostCenterBodySchema,
     updateEntryBodySchema,
+    updateEntryReminderBodySchema,
 } from "./finance.schemas";
 
 const standardErrors = {
@@ -233,6 +237,63 @@ export const cashflowReportOptions = {
         summary: "Fluxo de caixa realizado e projetado (janela máx. 366 dias)",
         querystring: cashflowQuerySchema,
         response: { 200: cashflowResponseSchema, ...standardErrors },
+    },
+};
+
+export const uploadBoletoOptions = {
+    config: { rateLimit: rateLimitProfiles.sensitive },
+    schema: {
+        tags: ["Finance"],
+        summary: "Anexar boleto em PDF (e linha digitável opcional) a um título",
+        params: idParamsSchema,
+        response: { 200: singleEntryResponseSchema, ...standardErrors },
+    },
+};
+
+export const getBoletoOptions = {
+    schema: {
+        tags: ["Finance"],
+        summary: "Visualizar ou baixar o boleto PDF anexado a um título",
+        params: idParamsSchema,
+    },
+};
+
+export const deleteBoletoOptions = {
+    schema: {
+        tags: ["Finance"],
+        summary: "Remover boleto anexado a um título",
+        params: idParamsSchema,
+        response: { 200: singleEntryResponseSchema, ...standardErrors },
+    },
+};
+
+export const updateEntryReminderOptions = {
+    schema: {
+        tags: ["Finance"],
+        summary: "Configurar régua de cobrança automática do título",
+        params: idParamsSchema,
+        body: updateEntryReminderBodySchema,
+        response: { 200: singleEntryResponseSchema, ...standardErrors },
+    },
+};
+
+export const listEntryRemindersOptions = {
+    schema: {
+        tags: ["Finance"],
+        summary: "Consultar próxima etapa prevista e histórico de lembretes do título",
+        params: idParamsSchema,
+        response: { 200: reminderLogsResponseSchema, ...standardErrors },
+    },
+};
+
+export const sendEntryReminderNowOptions = {
+    config: { rateLimit: rateLimitProfiles.sensitive },
+    schema: {
+        tags: ["Finance"],
+        summary: "Disparar imediatamente um e-mail de lembrete de cobrança do título",
+        params: idParamsSchema,
+        body: sendReminderNowBodySchema,
+        response: { 200: sendReminderNowResponseSchema, ...standardErrors },
     },
 };
 

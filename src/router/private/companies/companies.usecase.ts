@@ -75,6 +75,13 @@ export function serializeCompanySafe<
         smtpPassTag?: string | null;
         smtpKeyId?: string | null;
         smtpUpdatedAt?: Date | null;
+        billingSmtpProvider?: string | null;
+        billingSmtpUser?: string | null;
+        billingSmtpPassEncrypted?: string | null;
+        billingSmtpPassIv?: string | null;
+        billingSmtpPassTag?: string | null;
+        billingSmtpKeyId?: string | null;
+        billingSmtpUpdatedAt?: Date | null;
     },
 >(company: T) {
     const {
@@ -82,6 +89,10 @@ export function serializeCompanySafe<
         smtpPassIv,
         smtpPassTag,
         smtpKeyId: _smtpKeyId,
+        billingSmtpPassEncrypted,
+        billingSmtpPassIv,
+        billingSmtpPassTag,
+        billingSmtpKeyId: _billingSmtpKeyId,
         ...rest
     } = company;
     const normalizedPixKeyType =
@@ -99,6 +110,17 @@ export function serializeCompanySafe<
             smtpPassIv &&
             smtpPassTag,
     );
+    const normalizedBillingSmtpProvider =
+        company.billingSmtpProvider && isValidSmtpProvider(company.billingSmtpProvider)
+            ? company.billingSmtpProvider
+            : null;
+    const billingSmtpConfigured = Boolean(
+        normalizedBillingSmtpProvider &&
+            company.billingSmtpUser &&
+            billingSmtpPassEncrypted &&
+            billingSmtpPassIv &&
+            billingSmtpPassTag,
+    );
     return {
         ...rest,
         accountType:
@@ -110,6 +132,10 @@ export function serializeCompanySafe<
         smtpUser: company.smtpUser ?? null,
         smtpConfigured,
         smtpUpdatedAt: company.smtpUpdatedAt ?? null,
+        billingSmtpProvider: normalizedBillingSmtpProvider,
+        billingSmtpUser: company.billingSmtpUser ?? null,
+        billingSmtpConfigured,
+        billingSmtpUpdatedAt: company.billingSmtpUpdatedAt ?? null,
         cnpj: maskTenantDocument(company.cnpj, company.accountType),
     };
 }
@@ -257,6 +283,13 @@ export async function usecaseUpdateMotherCompany(
                   smtpPassTag: null,
                   smtpKeyId: null,
                   smtpUpdatedAt: null,
+                  billingSmtpProvider: null,
+                  billingSmtpUser: null,
+                  billingSmtpPassEncrypted: null,
+                  billingSmtpPassIv: null,
+                  billingSmtpPassTag: null,
+                  billingSmtpKeyId: null,
+                  billingSmtpUpdatedAt: null,
               }
             : {}),
     });
@@ -493,6 +526,13 @@ export async function usecaseUpdateBranchCompany(
                   smtpPassTag: null,
                   smtpKeyId: null,
                   smtpUpdatedAt: null,
+                  billingSmtpProvider: null,
+                  billingSmtpUser: null,
+                  billingSmtpPassEncrypted: null,
+                  billingSmtpPassIv: null,
+                  billingSmtpPassTag: null,
+                  billingSmtpKeyId: null,
+                  billingSmtpUpdatedAt: null,
               }
             : {}),
     });
@@ -999,20 +1039,37 @@ export async function usecaseUpdateCompanySmtp(
         throw new Error("INVALID_SMTP_CREDENTIALS");
     }
 
-    const encrypted = encryptSecret(
-        data.smtpPassword,
-        `${companyId}:smtp_pass`,
-    );
+    const purpose = data.purpose ?? "default";
+    const aadContext =
+        purpose === "billing"
+            ? `${companyId}:billing_smtp_pass`
+            : `${companyId}:smtp_pass`;
+    const encrypted = encryptSecret(data.smtpPassword, aadContext);
+    const normalizedUser = data.smtpUser.trim().toLowerCase();
+    const now = new Date();
 
-    const updated = await companiesRepo.update(companyId, {
-        smtpProvider: data.provider,
-        smtpUser: data.smtpUser.trim().toLowerCase(),
-        smtpPassEncrypted: encrypted.encrypted,
-        smtpPassIv: encrypted.iv,
-        smtpPassTag: encrypted.tag,
-        smtpKeyId: encrypted.keyId,
-        smtpUpdatedAt: new Date(),
-    });
+    const updatePayload =
+        purpose === "billing"
+            ? {
+                  billingSmtpProvider: data.provider,
+                  billingSmtpUser: normalizedUser,
+                  billingSmtpPassEncrypted: encrypted.encrypted,
+                  billingSmtpPassIv: encrypted.iv,
+                  billingSmtpPassTag: encrypted.tag,
+                  billingSmtpKeyId: encrypted.keyId,
+                  billingSmtpUpdatedAt: now,
+              }
+            : {
+                  smtpProvider: data.provider,
+                  smtpUser: normalizedUser,
+                  smtpPassEncrypted: encrypted.encrypted,
+                  smtpPassIv: encrypted.iv,
+                  smtpPassTag: encrypted.tag,
+                  smtpKeyId: encrypted.keyId,
+                  smtpUpdatedAt: now,
+              };
+
+    const updated = await companiesRepo.update(companyId, updatePayload);
 
     if (!updated) {
         throw new Error("COMPANY_NOT_FOUND");
@@ -1021,7 +1078,11 @@ export async function usecaseUpdateCompanySmtp(
     return updated;
 }
 
-export async function usecaseTestCompanySmtp(companyId: string): Promise<{
+export async function usecaseTestCompanySmtp(
+    companyId: string,
+    purpose: "default" | "billing" = "default",
+): Promise<{
+    purpose: "default" | "billing";
     provider: SmtpProviderId;
     smtpUser: string;
 }> {
@@ -1034,38 +1095,54 @@ export async function usecaseTestCompanySmtp(companyId: string): Promise<{
         throw new Error("PERSONAL_SMTP_NOT_SUPPORTED");
     }
 
+    const provider =
+        purpose === "billing" ? target.billingSmtpProvider : target.smtpProvider;
+    const smtpUser =
+        purpose === "billing" ? target.billingSmtpUser : target.smtpUser;
+    const encrypted =
+        purpose === "billing"
+            ? target.billingSmtpPassEncrypted
+            : target.smtpPassEncrypted;
+    const iv =
+        purpose === "billing" ? target.billingSmtpPassIv : target.smtpPassIv;
+    const tag =
+        purpose === "billing" ? target.billingSmtpPassTag : target.smtpPassTag;
+    const keyId =
+        purpose === "billing" ? target.billingSmtpKeyId : target.smtpKeyId;
+
     if (
-        !target.smtpProvider ||
-        !isValidSmtpProvider(target.smtpProvider) ||
-        !target.smtpUser ||
-        !target.smtpPassEncrypted ||
-        !target.smtpPassIv ||
-        !target.smtpPassTag
+        !provider ||
+        !isValidSmtpProvider(provider) ||
+        !smtpUser ||
+        !encrypted ||
+        !iv ||
+        !tag
     ) {
         throw new Error("COMPANY_SMTP_NOT_CONFIGURED");
     }
 
+    const aadContext =
+        purpose === "billing"
+            ? `${companyId}:billing_smtp_pass`
+            : `${companyId}:smtp_pass`;
+
     const decryptedPassword = decryptSecret(
-        {
-            encrypted: target.smtpPassEncrypted,
-            iv: target.smtpPassIv,
-            tag: target.smtpPassTag,
-            keyId: target.smtpKeyId,
-        },
-        `${companyId}:smtp_pass`,
+        { encrypted, iv, tag, keyId },
+        aadContext,
     );
 
     const smtpTransport = createCompanySmtpTransport(
-        target.smtpProvider,
-        target.smtpUser,
+        provider,
+        smtpUser,
         decryptedPassword,
     );
 
     try {
         await smtpTransport.verify();
         return {
-            provider: target.smtpProvider,
-            smtpUser: target.smtpUser,
+            purpose,
+            provider,
+            smtpUser,
         };
     } catch {
         throw new Error("SMTP_CONNECTION_FAILED");
@@ -1074,22 +1151,38 @@ export async function usecaseTestCompanySmtp(companyId: string): Promise<{
     }
 }
 
-export async function usecaseRemoveCompanySmtp(companyId: string) {
+export async function usecaseRemoveCompanySmtp(
+    companyId: string,
+    purpose: "default" | "billing" = "default",
+) {
     const companiesRepo = new CompaniesRepository();
     const target = await companiesRepo.findById(companyId);
     if (!target || !target.active) {
         throw new Error("COMPANY_NOT_FOUND");
     }
 
-    const updated = await companiesRepo.update(companyId, {
-        smtpProvider: null,
-        smtpUser: null,
-        smtpPassEncrypted: null,
-        smtpPassIv: null,
-        smtpPassTag: null,
-        smtpKeyId: null,
-        smtpUpdatedAt: null,
-    });
+    const clearPayload =
+        purpose === "billing"
+            ? {
+                  billingSmtpProvider: null,
+                  billingSmtpUser: null,
+                  billingSmtpPassEncrypted: null,
+                  billingSmtpPassIv: null,
+                  billingSmtpPassTag: null,
+                  billingSmtpKeyId: null,
+                  billingSmtpUpdatedAt: null,
+              }
+            : {
+                  smtpProvider: null,
+                  smtpUser: null,
+                  smtpPassEncrypted: null,
+                  smtpPassIv: null,
+                  smtpPassTag: null,
+                  smtpKeyId: null,
+                  smtpUpdatedAt: null,
+              };
+
+    const updated = await companiesRepo.update(companyId, clearPayload);
 
     if (!updated) {
         throw new Error("COMPANY_NOT_FOUND");

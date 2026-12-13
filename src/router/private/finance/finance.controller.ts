@@ -26,7 +26,7 @@ import { FinanceUseCase, type TenantRequestContext } from "./finance.usecase";
 
 const usecase = new FinanceUseCase();
 
-function getTenantContext(request: FastifyRequest): TenantRequestContext {
+export function getTenantContext(request: FastifyRequest): TenantRequestContext {
     if (!request.tenant || !request.user?.id) {
         throw new FinanceDomainError(
             403,
@@ -45,7 +45,7 @@ function getTenantContext(request: FastifyRequest): TenantRequestContext {
     };
 }
 
-function handleFinanceError(
+export function handleFinanceError(
     err: unknown,
     request: FastifyRequest,
     reply: FastifyReply,

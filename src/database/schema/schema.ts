@@ -54,6 +54,13 @@ export const companies = pgTable(
         smtpPassTag: text("smtp_pass_tag"),
         smtpKeyId: text("smtp_key_id"),
         smtpUpdatedAt: timestamp("smtp_updated_at"),
+        billingSmtpProvider: text("billing_smtp_provider"),
+        billingSmtpUser: text("billing_smtp_user"),
+        billingSmtpPassEncrypted: text("billing_smtp_pass_encrypted"),
+        billingSmtpPassIv: text("billing_smtp_pass_iv"),
+        billingSmtpPassTag: text("billing_smtp_pass_tag"),
+        billingSmtpKeyId: text("billing_smtp_key_id"),
+        billingSmtpUpdatedAt: timestamp("billing_smtp_updated_at"),
         motherId: uuid("mother_id").references((): any => companies.id),
         active: boolean("active").default(true).notNull(),
         createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -720,6 +727,20 @@ export const financialEntries = pgTable(
         cancelledBy: uuid("cancelled_by").references(() => users.id),
         cancelledAt: timestamp("cancelled_at"),
         cancelReason: text("cancel_reason"),
+        boletoPath: text("boleto_path"),
+        boletoOriginalName: text("boleto_original_name"),
+        boletoDigitableLine: text("boleto_digitable_line"),
+        autoReminderEnabled: boolean("auto_reminder_enabled")
+            .default(false)
+            .notNull(),
+        reminderEmail: text("reminder_email"),
+        reminderPausedAt: timestamp("reminder_paused_at"),
+        reminderPostDueDays: integer("reminder_post_due_days")
+            .array()
+            .default(sql`ARRAY[1,3,7,15,30]::integer[]`)
+            .notNull(),
+        reminderLastSentAt: timestamp("reminder_last_sent_at"),
+        reminderLastStage: text("reminder_last_stage"),
         idempotencyKey: varchar("idempotency_key", { length: 128 }),
         createdAt: timestamp("created_at").defaultNow().notNull(),
         updatedAt: timestamp("updated_at")
@@ -744,6 +765,91 @@ export const financialEntries = pgTable(
         uniqueIndex("financial_entries_company_idemp_uidx")
             .on(table.companyId, table.idempotencyKey, table.installmentNumber)
             .where(sql`${table.idempotencyKey} IS NOT NULL`),
+        index("financial_entries_auto_reminder_idx")
+            .on(table.companyId, table.dueDate)
+            .where(
+                sql`${table.autoReminderEnabled} = true AND ${table.status} IN ('pending', 'partially_paid', 'overdue')`,
+            ),
+    ],
+);
+
+export const expenseReceipts = pgTable(
+    "expense_receipts",
+    {
+        id: uuid("id")
+            .primaryKey()
+            .$defaultFn(() => uuidv7()),
+        companyId: uuid("company_id")
+            .notNull()
+            .references(() => companies.id),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id),
+        entryId: uuid("entry_id").references(() => financialEntries.id),
+        costCenterId: uuid("cost_center_id").references(() => costCenters.id),
+        title: text("title").notNull(),
+        category: text("category").notNull(),
+        expenseDate: date("expense_date", { mode: "string" }).notNull(),
+        amountCents: bigint("amount_cents", { mode: "bigint" }).notNull(),
+        merchantName: text("merchant_name"),
+        notes: text("notes"),
+        reimbursementStatus: text("reimbursement_status")
+            .default("none")
+            .notNull(),
+        filePath: text("file_path"),
+        fileOriginalName: text("file_original_name"),
+        mimeType: text("mime_type"),
+        fileSizeBytes: integer("file_size_bytes"),
+        active: boolean("active").default(true).notNull(),
+        createdAt: timestamp("created_at").defaultNow().notNull(),
+        updatedAt: timestamp("updated_at")
+            .defaultNow()
+            .notNull()
+            .$onUpdateFn(() => new Date()),
+    },
+    (table) => [
+        index("expense_receipts_company_date_idx").on(
+            table.companyId,
+            table.expenseDate,
+        ),
+        index("expense_receipts_company_status_idx").on(
+            table.companyId,
+            table.reimbursementStatus,
+        ),
+        index("expense_receipts_company_user_idx").on(
+            table.companyId,
+            table.userId,
+        ),
+        index("expense_receipts_entry_idx").on(table.entryId),
+    ],
+);
+
+export const billingReminderLogs = pgTable(
+    "billing_reminder_logs",
+    {
+        id: uuid("id")
+            .primaryKey()
+            .$defaultFn(() => uuidv7()),
+        companyId: uuid("company_id")
+            .notNull()
+            .references(() => companies.id),
+        entryId: uuid("entry_id")
+            .notNull()
+            .references(() => financialEntries.id),
+        stage: text("stage").notNull(),
+        recipientMasked: text("recipient_masked").notNull(),
+        messageId: text("message_id"),
+        transportUsed: text("transport_used").notNull(),
+        status: text("status").notNull(),
+        errorCode: text("error_code"),
+        sentAt: timestamp("sent_at").defaultNow().notNull(),
+    },
+    (table) => [
+        index("billing_reminder_logs_entry_idx").on(table.entryId, table.sentAt),
+        index("billing_reminder_logs_company_idx").on(table.companyId, table.sentAt),
+        uniqueIndex("billing_reminder_logs_entry_stage_sent_uidx")
+            .on(table.entryId, table.stage)
+            .where(sql`${table.status} = 'sent'`),
     ],
 );
 
@@ -871,5 +977,35 @@ export const financialSettlementsRelations = relations(financialSettlements, ({ 
     account: one(financialAccounts, {
         fields: [financialSettlements.accountId],
         references: [financialAccounts.id],
+    }),
+}));
+
+export const expenseReceiptsRelations = relations(expenseReceipts, ({ one }) => ({
+    company: one(companies, {
+        fields: [expenseReceipts.companyId],
+        references: [companies.id],
+    }),
+    user: one(users, {
+        fields: [expenseReceipts.userId],
+        references: [users.id],
+    }),
+    entry: one(financialEntries, {
+        fields: [expenseReceipts.entryId],
+        references: [financialEntries.id],
+    }),
+    costCenter: one(costCenters, {
+        fields: [expenseReceipts.costCenterId],
+        references: [costCenters.id],
+    }),
+}));
+
+export const billingReminderLogsRelations = relations(billingReminderLogs, ({ one }) => ({
+    company: one(companies, {
+        fields: [billingReminderLogs.companyId],
+        references: [companies.id],
+    }),
+    entry: one(financialEntries, {
+        fields: [billingReminderLogs.entryId],
+        references: [financialEntries.id],
     }),
 }));

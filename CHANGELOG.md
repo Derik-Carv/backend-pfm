@@ -3,6 +3,19 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.21.0] - 2026-12-13
+
+- **Comprovantes & Prestação de Contas (`src/router/private/receipts/`, `src/lib/fileMagic.ts`, `src/lib/zipBuilder.ts`, `src/lib/archivePath.ts`):**
+  - Adicionados endpoints CRUD de comprovantes de despesas (`fuel`, `meals`, `transport`, `lodging`, `supplies`, `maintenance`, `other`), upload multipart validado por magic-bytes (JPEG/PNG/WEBP/PDF), preview com cabeçalho `Cache-Control: no-store`, exportação CSV, geração de Pacote ZIP (`STORE` + CRC-32) com planilhas/anexos e conversão em 1 clique para título a pagar (`POST /receipts/:id/to-financial-entry`).
+- **Boletos PDF & Régua Automática de Cobrança (`src/router/private/finance/financeReminders.controller.ts`, `src/lib/finance/billingReminders.ts`):**
+  - Suporte a anexo de boleto em PDF + linha digitável por título a receber, disparo automático periódico em dias úteis (`D-20, D-10, D-5, D-3, D-2, D-1, D0` e dias pós-vencimento), trava de idempotência diária/por estágio (`billing_reminder_logs`), encerramento automático na baixa total do título e endpoint de disparo manual imediato.
+- **Pré-quitação de parcelas retroativas (`src/router/private/finance/`):**
+  - Suporte no lançamento parcelado (`CREATE`) para detectar parcelas anteriores à data de criação e pré-quitar individualmente ou em lote (inclusive com registro de pagamento em atraso e juros/multa) antes de manter as futuras em aberto.
+- **SMTP próprio separado e opcional para Cobranças (`src/router/private/companies/`, `src/lib/finance/billingReminders.ts`, `src/config/logger.ts`):**
+  - Endpoints `PUT /companies/me/smtp`, `POST /companies/me/smtp/test` e `DELETE /companies/me/smtp` passam a suportar `purpose: "default" | "billing"` com `AAD` AES-256-GCM separado, trilha de auditoria LGPD, redação Pino (`*.billingSmtp*`) e limpeza automática na desativação; disparos de cobrança priorizam `billingSmtp*` com fallback para `smtp*` e SMTP da plataforma.
+- **Migration `0025` e testes (`drizzle/0025_expense_receipts_and_billing_reminders.sql`, `src/tests/receiptsAndReminders.test.ts`):**
+  - Criação idempotente de `expense_receipts`, `billing_reminder_logs`, colunas de boleto/régua em `financial_entries` e colunas `billing_smtp_*` em `companies`, acompanhada de suíte de testes de integração.
+
 ## [0.19.3] - 2026-12-10
 
 - **Chave de acesso NFS-e/DANFSe v2.0 alfanumérica (`src/router/private/NF/nf.schemas.ts`, `create/createNf.pdf.ts`, `create/createNf.usecase.ts`):**

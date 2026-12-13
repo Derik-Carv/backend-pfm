@@ -1,11 +1,13 @@
 import { flushLogger } from "@/config/logger";
 import { closeDatabase } from "@/database/index";
 import { startSeed } from "@/database/seed";
+import { runDailyBillingRemindersJob } from "@/lib/finance/billingReminders";
 import { runLgpdRetentionCleanup } from "@/lib/lgpd/retention";
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
 const RETENTION_INTERVAL_MS = 12 * 60 * 60 * 1000;
+const REMINDER_JOB_INTERVAL_MS = 60 * 60 * 1000;
 
 (async () => {
     try {
@@ -20,6 +22,16 @@ const RETENTION_INTERVAL_MS = 12 * 60 * 60 * 1000;
             });
         }, RETENTION_INTERVAL_MS);
         cleanupTimer.unref();
+
+        void runDailyBillingRemindersJob().catch((reminderError) => {
+            console.error("Failed initial billing reminders job:", reminderError);
+        });
+        const reminderTimer = setInterval(() => {
+            void runDailyBillingRemindersJob().catch((reminderError) => {
+                console.error("Failed periodic billing reminders job:", reminderError);
+            });
+        }, REMINDER_JOB_INTERVAL_MS);
+        reminderTimer.unref();
 
         const { app } = await import("@/app");
         const address = await app.listen({ port: PORT, host: HOST });
@@ -40,6 +52,7 @@ const RETENTION_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
             console.log(`Received ${signal}, shutting down gracefully...`);
             clearInterval(cleanupTimer);
+            clearInterval(reminderTimer);
 
             try {
                 await app.close();

@@ -6,6 +6,7 @@ import {
     updateCompanyBodySchema,
     updateMyCompanySettingsBodySchema,
     updateCompanySmtpBodySchema,
+    smtpPurposeQuerySchema,
     testCompanySmtpResponseSchema,
     companiesListResponseSchema,
     singleCompanyResponseSchema,
@@ -221,7 +222,8 @@ export const updateCompanySmtpOptions = {
 export const testCompanySmtpOptions = {
     schema: {
         tags: ["Companies"],
-        summary: "Testar conexão SMTP autenticada da unidade ativa",
+        summary: "Testar conexão SMTP autenticada da unidade ativa (NF/padrão ou cobrança)",
+        querystring: smtpPurposeQuerySchema,
         response: {
             200: testCompanySmtpResponseSchema,
             400: errorResponseSchema,
@@ -237,6 +239,7 @@ export const removeCompanySmtpOptions = {
     schema: {
         tags: ["Companies", "LGPD"],
         summary: "Revogar e eliminar imediatamente as credenciais SMTP da unidade ativa (LGPD Art. 18)",
+        querystring: smtpPurposeQuerySchema,
         response: {
             200: singleCompanyResponseSchema,
             400: errorResponseSchema,

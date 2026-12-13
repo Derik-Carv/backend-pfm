@@ -261,6 +261,25 @@ export class FinanceUseCase {
             installmentDueDay?: number | null;
             isIntercompany: boolean;
             counterpartyCompanyId?: string | null;
+            preSettlement?: {
+                affectAccountBalance: boolean;
+                accountId?: string | null;
+                paymentMethod?:
+                    | "pix"
+                    | "boleto"
+                    | "bank_transfer"
+                    | "credit_card"
+                    | "debit_card"
+                    | "cash"
+                    | "other";
+                installments: Array<{
+                    installmentNumber: number;
+                    paidLate: boolean;
+                    settledAt?: string;
+                    interestCents: number;
+                    fineCents: number;
+                }>;
+            };
         },
     ) {
         const idempotencyKey = this.assertIdempotencyKey(rawIdempotencyKey);

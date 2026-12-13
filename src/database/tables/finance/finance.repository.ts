@@ -106,6 +106,15 @@ export function todayIsoUtc(): string {
     return new Date().toISOString().slice(0, 10);
 }
 
+export function todayIsoBrazil(now: Date = new Date()): string {
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Sao_Paulo",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).format(now);
+}
+
 /**
  * Soma N meses a uma data YYYY-MM-DD preservando o último dia do mês quando necessário
  * (ex.: 2026-01-31 + 1 mês = 2026-02-28).
@@ -222,6 +231,21 @@ function serializeEntry(
         installmentGroupId: row.installmentGroupId ?? null,
         isIntercompany: row.isIntercompany,
         counterpartyCompanyId: row.counterpartyCompanyId ?? null,
+        hasBoleto: Boolean(row.boletoPath),
+        boletoOriginalName: row.boletoOriginalName ?? null,
+        boletoDigitableLine: row.boletoDigitableLine ?? null,
+        autoReminderEnabled: row.autoReminderEnabled,
+        reminderEmail: row.reminderEmail ?? null,
+        reminderPausedAt: row.reminderPausedAt
+            ? row.reminderPausedAt.toISOString()
+            : null,
+        reminderPostDueDays: Array.isArray(row.reminderPostDueDays)
+            ? row.reminderPostDueDays
+            : [1, 3, 7, 15, 30],
+        reminderLastSentAt: row.reminderLastSentAt
+            ? row.reminderLastSentAt.toISOString()
+            : null,
+        reminderLastStage: row.reminderLastStage ?? null,
         createdBy: row.createdBy,
         cancelledBy: row.cancelledBy ?? null,
         cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
@@ -1146,6 +1170,25 @@ export class FinanceRepository {
         installmentDueDay?: number | null;
         isIntercompany: boolean;
         counterpartyCompanyId?: string | null;
+        preSettlement?: {
+            affectAccountBalance: boolean;
+            accountId?: string | null;
+            paymentMethod?:
+                | "pix"
+                | "boleto"
+                | "bank_transfer"
+                | "credit_card"
+                | "debit_card"
+                | "cash"
+                | "other";
+            installments: Array<{
+                installmentNumber: number;
+                paidLate: boolean;
+                settledAt?: string;
+                interestCents: number;
+                fineCents: number;
+            }>;
+        };
     }) {
         const requestHash = hashIdempotencyPayload(input.rawPayloadForHash);
 
@@ -1421,18 +1464,126 @@ export class FinanceRepository {
                 };
             });
 
-            const today = todayIsoUtc();
+            const today = todayIsoBrazil();
             const groupId = input.totalInstallments > 1 ? uuidv7() : null;
+            const preSettleMap = new Map(
+                (input.preSettlement?.installments ?? []).map((item) => [
+                    item.installmentNumber,
+                    item,
+                ]),
+            );
+            const affectBalance = Boolean(
+                input.preSettlement && input.preSettlement.affectAccountBalance,
+            );
+
+            let preSettleAccount: typeof financialAccounts.$inferSelect | null = null;
+            if (affectBalance) {
+                const targetAccountId = input.preSettlement?.accountId;
+                if (!targetAccountId || !input.preSettlement?.paymentMethod) {
+                    throw new FinanceDomainError(
+                        400,
+                        "PRE_SETTLEMENT_ACCOUNT_REQUIRED",
+                        "Informe conta financeira e forma de pagamento para baixar parcelas anteriores no saldo.",
+                    );
+                }
+                const [lockedAccount] = await tx
+                    .select()
+                    .from(financialAccounts)
+                    .where(
+                        and(
+                            eq(financialAccounts.id, targetAccountId),
+                            eq(financialAccounts.companyId, input.companyId),
+                        ),
+                    )
+                    .for("update")
+                    .limit(1);
+
+                if (!lockedAccount) {
+                    throw new FinanceDomainError(
+                        404,
+                        "ACCOUNT_NOT_FOUND",
+                        "Conta financeira não encontrada nesta empresa.",
+                    );
+                }
+                if (!lockedAccount.active) {
+                    throw new FinanceDomainError(
+                        409,
+                        "ACCOUNT_INACTIVE",
+                        "Conta financeira inativa não pode receber movimentações.",
+                    );
+                }
+                preSettleAccount = lockedAccount;
+            }
+
+            const buildPreSettledFields = (
+                instNumber: number,
+                partDueDate: string,
+                principalPartCents: bigint,
+            ) => {
+                const pre = preSettleMap.get(instNumber);
+                if (!pre) return null;
+                if (partDueDate >= today) {
+                    throw new FinanceDomainError(
+                        400,
+                        "PAST_INSTALLMENT_REQUIRED",
+                        "Apenas parcelas com vencimento anterior a hoje podem ser marcadas como já quitadas no cadastro.",
+                    );
+                }
+                const preInterestCents = intToCents(pre.interestCents);
+                const preFineCents = intToCents(pre.fineCents);
+                const settledIso = pre.settledAt ?? partDueDate;
+                const paidAtDate = new Date(`${settledIso}T12:00:00.000Z`);
+                const chargesTotalCents = preInterestCents + preFineCents;
+                const formattedCharges = (Number(chargesTotalCents) / 100)
+                    .toFixed(2)
+                    .replace(".", ",");
+                const noteSuffix = pre.paidLate || chargesTotalCents > 0n
+                    ? `Quitada no cadastro (${affectBalance ? "baixa em conta" : "histórico"} · paga em ${settledIso.split("-").reverse().join("/")}${chargesTotalCents > 0n ? ` com encargos/juros de R$ ${formattedCharges}` : ""})`
+                    : `Quitada no cadastro (${affectBalance ? "baixa em conta" : "histórico"})`;
+                const combinedNotes = input.notes
+                    ? `${input.notes} | ${noteSuffix}`
+                    : noteSuffix;
+
+                return {
+                    pre,
+                    preInterestCents,
+                    preFineCents,
+                    paidAtDate,
+                    combinedNotes,
+                    principalPartCents,
+                };
+            };
 
             const valuesToInsert: Array<typeof financialEntries.$inferInsert> = [];
+            const preSettleQueue: Array<{
+                installmentNumber: number;
+                principalCents: bigint;
+                interestCents: bigint;
+                fineCents: bigint;
+                paidAt: Date;
+                note: string;
+            }> = [];
 
             if (input.totalInstallments === 1) {
-                const computedStatus =
-                    input.status === "draft"
-                        ? "draft"
-                        : input.dueDate < today
-                          ? "overdue"
-                          : "pending";
+                const preInfo = buildPreSettledFields(
+                    1,
+                    input.dueDate,
+                    originalCents,
+                );
+                const computedStatus = preInfo
+                    ? "paid"
+                    : input.status === "draft"
+                      ? "draft"
+                      : input.dueDate < today
+                        ? "overdue"
+                        : "pending";
+
+                const entryNetCents =
+                    preInfo && !affectBalance
+                        ? totalNetCents +
+                          preInfo.preInterestCents +
+                          preInfo.preFineCents
+                        : totalNetCents;
 
                 valuesToInsert.push({
                     companyId: input.companyId,
@@ -1440,7 +1591,7 @@ export class FinanceRepository {
                     status: computedStatus,
                     description: input.description,
                     documentNumber: input.documentNumber ?? null,
-                    notes: input.notes ?? null,
+                    notes: preInfo ? preInfo.combinedNotes : (input.notes ?? null),
                     clientId: resolvedClientId,
                     counterpartyName: resolvedCounterpartyName,
                     counterpartyDocument: resolvedCounterpartyDocument,
@@ -1451,12 +1602,23 @@ export class FinanceRepository {
                     competenceDate: input.competenceDate,
                     issueDate: input.issueDate,
                     dueDate: input.dueDate,
+                    paidAt: preInfo ? preInfo.paidAtDate : null,
                     originalAmountCents: originalCents,
                     discountCents,
-                    interestCents,
-                    fineCents,
-                    netAmountCents: totalNetCents,
-                    settledAmountCents: 0n,
+                    interestCents:
+                        preInfo && !affectBalance
+                            ? interestCents + preInfo.preInterestCents
+                            : interestCents,
+                    fineCents:
+                        preInfo && !affectBalance
+                            ? fineCents + preInfo.preFineCents
+                            : fineCents,
+                    netAmountCents: entryNetCents,
+                    settledAmountCents: preInfo
+                        ? affectBalance
+                            ? totalNetCents
+                            : entryNetCents
+                        : 0n,
                     installmentNumber: 1,
                     totalInstallments: 1,
                     installmentGroupId: null,
@@ -1465,6 +1627,17 @@ export class FinanceRepository {
                     createdBy: input.userId,
                     idempotencyKey: input.idempotencyKey,
                 });
+
+                if (preInfo && affectBalance) {
+                    preSettleQueue.push({
+                        installmentNumber: 1,
+                        principalCents: totalNetCents,
+                        interestCents: preInfo.preInterestCents,
+                        fineCents: preInfo.preFineCents,
+                        paidAt: preInfo.paidAtDate,
+                        note: preInfo.combinedNotes,
+                    });
+                }
             } else {
                 if (
                     input.installmentDueDay === undefined ||
@@ -1492,20 +1665,36 @@ export class FinanceRepository {
                         input.installmentDueDay,
                     );
                     const partCompDate = addMonthsIsoDate(input.competenceDate, idx);
-                    const computedStatus =
-                        input.status === "draft"
-                            ? "draft"
-                            : partDueDate < today
-                              ? "overdue"
-                              : "pending";
                     const partAmount = parts[idx];
+                    const instNumber = idx + 1;
+                    const preInfo = buildPreSettledFields(
+                        instNumber,
+                        partDueDate,
+                        partAmount,
+                    );
+                    const computedStatus = preInfo
+                        ? "paid"
+                        : input.status === "draft"
+                          ? "draft"
+                          : partDueDate < today
+                            ? "overdue"
+                            : "pending";
+                    const entryNetCents =
+                        preInfo && !affectBalance
+                            ? partAmount +
+                              preInfo.preInterestCents +
+                              preInfo.preFineCents
+                            : partAmount;
+
                     valuesToInsert.push({
                         companyId: input.companyId,
                         entryType: input.entryType,
                         status: computedStatus,
-                        description: `${input.description} (${idx + 1}/${input.totalInstallments})`,
+                        description: `${input.description} (${instNumber}/${input.totalInstallments})`,
                         documentNumber: input.documentNumber ?? null,
-                        notes: input.notes ?? null,
+                        notes: preInfo
+                            ? preInfo.combinedNotes
+                            : (input.notes ?? null),
                         clientId: resolvedClientId,
                         counterpartyName: resolvedCounterpartyName,
                         counterpartyDocument: resolvedCounterpartyDocument,
@@ -1516,13 +1705,22 @@ export class FinanceRepository {
                         competenceDate: partCompDate,
                         issueDate: input.issueDate,
                         dueDate: partDueDate,
+                        paidAt: preInfo ? preInfo.paidAtDate : null,
                         originalAmountCents: partAmount,
                         discountCents: 0n,
-                        interestCents: 0n,
-                        fineCents: 0n,
-                        netAmountCents: partAmount,
-                        settledAmountCents: 0n,
-                        installmentNumber: idx + 1,
+                        interestCents:
+                            preInfo && !affectBalance
+                                ? preInfo.preInterestCents
+                                : 0n,
+                        fineCents:
+                            preInfo && !affectBalance ? preInfo.preFineCents : 0n,
+                        netAmountCents: entryNetCents,
+                        settledAmountCents: preInfo
+                            ? affectBalance
+                                ? partAmount
+                                : entryNetCents
+                            : 0n,
+                        installmentNumber: instNumber,
                         totalInstallments: input.totalInstallments,
                         installmentGroupId: groupId,
                         isIntercompany: input.isIntercompany,
@@ -1530,6 +1728,17 @@ export class FinanceRepository {
                         createdBy: input.userId,
                         idempotencyKey: input.idempotencyKey,
                     });
+
+                    if (preInfo && affectBalance) {
+                        preSettleQueue.push({
+                            installmentNumber: instNumber,
+                            principalCents: partAmount,
+                            interestCents: preInfo.preInterestCents,
+                            fineCents: preInfo.preFineCents,
+                            paidAt: preInfo.paidAtDate,
+                            note: preInfo.combinedNotes,
+                        });
+                    }
                 }
             }
 
@@ -1537,6 +1746,61 @@ export class FinanceRepository {
                 .insert(financialEntries)
                 .values(valuesToInsert)
                 .returning();
+
+            if (affectBalance && preSettleAccount && preSettleQueue.length > 0) {
+                const insertedByInstallment = new Map(
+                    inserted.map((row) => [row.installmentNumber, row]),
+                );
+                let totalBalanceDelta = 0n;
+                const paymentMethod = input.preSettlement!.paymentMethod!;
+
+                for (const item of preSettleQueue) {
+                    const entryRow = insertedByInstallment.get(
+                        item.installmentNumber,
+                    );
+                    if (!entryRow) continue;
+
+                    const totals = runMonetaryCalculation(() =>
+                        calculateSettlementTotals({
+                            entryType: input.entryType,
+                            principalCents: item.principalCents,
+                            interestCents: item.interestCents,
+                            fineCents: item.fineCents,
+                            discountCents: 0n,
+                            gatewayFeeCents: 0n,
+                        }),
+                    );
+
+                    await tx.insert(financialSettlements).values({
+                        companyId: input.companyId,
+                        entryId: entryRow.id,
+                        accountId: preSettleAccount.id,
+                        settlementType: "payment",
+                        reversedSettlementId: null,
+                        paymentMethod,
+                        settledAt: item.paidAt,
+                        principalCents: item.principalCents,
+                        interestCents: item.interestCents,
+                        fineCents: item.fineCents,
+                        discountCents: 0n,
+                        gatewayFeeCents: 0n,
+                        totalSettledCents: totals.totalSettledCents,
+                        idempotencyKey: `${input.idempotencyKey.slice(0, 110)}:pre:${item.installmentNumber}`,
+                        createdBy: input.userId,
+                        notes: item.note,
+                    });
+
+                    totalBalanceDelta += totals.accountDeltaCents;
+                }
+
+                await tx
+                    .update(financialAccounts)
+                    .set({
+                        currentBalanceCents:
+                            preSettleAccount.currentBalanceCents + totalBalanceDelta,
+                    })
+                    .where(eq(financialAccounts.id, preSettleAccount.id));
+            }
 
             const serialized = inserted.map((row) =>
                 serializeEntry(row, {
@@ -2095,7 +2359,7 @@ export class FinanceRepository {
                 netAmountCents: entry.netAmountCents,
                 newSettledAmountCents,
                 dueDate: entry.dueDate,
-                todayIso: todayIsoUtc(),
+                todayIso: todayIsoBrazil(),
             });
 
             const [createdSettlement] = await tx
@@ -2348,7 +2612,7 @@ export class FinanceRepository {
                 netAmountCents: entry.netAmountCents,
                 newSettledAmountCents,
                 dueDate: entry.dueDate,
-                todayIso: todayIsoUtc(),
+                todayIso: todayIsoBrazil(),
             });
 
             const [createdReversal] = await tx

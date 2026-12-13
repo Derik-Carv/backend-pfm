@@ -11,6 +11,7 @@ import { movimentationRoutes } from "./private/movimentation/movimentation.route
 import { accountRoutes } from "./private/account/account.route";
 import { companiesRoutes } from "./private/companies/companies.route";
 import { financeRoutes } from "./private/finance/finance.route";
+import { receiptsRoutes } from "./private/receipts/receipts.route";
 
 export async function appRoutes(app: FastifyInstance) {
     app.register(publicRoutes, { prefix: "/public" });
@@ -26,4 +27,5 @@ export async function appRoutes(app: FastifyInstance) {
     app.register(accountRoutes, { prefix: "/account" });
     app.register(companiesRoutes, { prefix: "/companies" });
     app.register(financeRoutes, { prefix: "/finance" });
+    app.register(receiptsRoutes, { prefix: "/receipts" });
 }

@@ -16,6 +16,7 @@ drizzle/*
 !drizzle/0022_company_manual_finance_codes.sql
 !drizzle/0023_company_nf_email_pix.sql
 !drizzle/0024_company_smtp_credentials.sql
+!drizzle/0025_expense_receipts_and_billing_reminders.sql
 !drizzle/meta/
 drizzle/meta/*
 !drizzle/meta/0010_snapshot.json

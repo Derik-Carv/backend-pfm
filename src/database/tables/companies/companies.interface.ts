@@ -20,6 +20,13 @@ export type UpdateCompanyDatabaseInput = Partial<
         | "smtpPassTag"
         | "smtpKeyId"
         | "smtpUpdatedAt"
+        | "billingSmtpProvider"
+        | "billingSmtpUser"
+        | "billingSmtpPassEncrypted"
+        | "billingSmtpPassIv"
+        | "billingSmtpPassTag"
+        | "billingSmtpKeyId"
+        | "billingSmtpUpdatedAt"
         | "active"
         | "allowManualFinanceCodes"
     >

@@ -34,20 +34,34 @@ import {
     createCostCenterOptions,
     createEntryFromServiceOptions,
     createEntryOptions,
+    deleteBoletoOptions,
     exportReportOptions,
+    getBoletoOptions,
     getEntryOptions,
     listAccountsOptions,
     listCategoriesOptions,
     listCostCentersOptions,
     listCounterpartiesOptions,
     listEntriesOptions,
+    listEntryRemindersOptions,
     reverseSettlementOptions,
+    sendEntryReminderNowOptions,
     settleEntryOptions,
     updateAccountOptions,
     updateCategoryOptions,
     updateCostCenterOptions,
     updateEntryOptions,
+    updateEntryReminderOptions,
+    uploadBoletoOptions,
 } from "./finance.options";
+import {
+    deleteEntryBoletoController,
+    getEntryBoletoController,
+    listEntryRemindersController,
+    sendEntryReminderNowController,
+    updateEntryReminderController,
+    uploadEntryBoletoController,
+} from "./financeReminders.controller";
 
 export async function financeRoutes(app: FastifyInstance) {
     app.addHook("onRequest", authMiddleware);
@@ -78,6 +92,8 @@ export async function financeRoutes(app: FastifyInstance) {
         );
         readRoutes.get("/entries", listEntriesOptions, listEntriesController);
         readRoutes.get("/entries/:id", getEntryOptions, getEntryController);
+        readRoutes.get("/entries/:id/boleto", getBoletoOptions, getEntryBoletoController);
+        readRoutes.get("/entries/:id/reminders", listEntryRemindersOptions, listEntryRemindersController);
         readRoutes.get(
             "/reports/cashflow",
             cashflowReportOptions,
@@ -134,6 +150,26 @@ export async function financeRoutes(app: FastifyInstance) {
             "/entries/:id/settle",
             settleEntryOptions,
             settleEntryController,
+        );
+        writeRoutes.post(
+            "/entries/:id/boleto",
+            uploadBoletoOptions,
+            uploadEntryBoletoController,
+        );
+        writeRoutes.delete(
+            "/entries/:id/boleto",
+            deleteBoletoOptions,
+            deleteEntryBoletoController,
+        );
+        writeRoutes.patch(
+            "/entries/:id/reminder",
+            updateEntryReminderOptions,
+            updateEntryReminderController,
+        );
+        writeRoutes.post(
+            "/entries/:id/reminders/send-now",
+            sendEntryReminderNowOptions,
+            sendEntryReminderNowController,
         );
         writeRoutes.post(
             "/settlements/:id/reverse",
