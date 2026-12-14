@@ -3,6 +3,16 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.23.0] - 2026-12-13
+
+- **Parcelamento e quitação retroativa no commit em lote (`src/router/private/finance/finance.schemas.ts`, `src/database/tables/finance/finance.repository.ts`):**
+  - `importCommitEntrySchema` e `importEntriesBatch` passam a suportar `totalInstallments` (`1..60`), `installmentDueDay`, `installmentValueMode` (`installment | total`) e `preSettlement` para parcelas anteriores já quitadas (com ou sem atraso/juros).
+  - Geração do grupo `installmentGroupId`, limpeza automática de sufixo `X/Y` na descrição, acumulação segura em `BigInt` (`centsToSafeNumber` contra overflow monetário) e teto de `1.000` lançamentos expandidos por lote.
+- **Filtros SQL reais de valor e ordenação em `GET /finance/entries` (`src/router/private/finance/finance.schemas.ts`, `src/database/tables/finance/finance.repository.ts`):**
+  - Adicionados parâmetros validados `minAmountCents`, `maxAmountCents` (teto `900_000_000_000_000`) e `sortBy` (`default`, `due_asc`, `due_desc`, `amount_desc`, `amount_asc`, `open_desc`) executados no PostgreSQL antes do `COUNT(*)` e da paginação `LIMIT/OFFSET`.
+- **Testes de segurança e integração (`src/tests/finance.test.ts`, `src/tests/financeImport.test.ts`):**
+  - Cobertura para filtro/ordenação cross-page no PostgreSQL, bloqueio de SQL injection em `sortBy`, overflow de `BIGINT`, quitação retroativa em parcelas futuras, estouro do teto de `1.000` lançamentos e overflow `amountCents × totalInstallments` (`82 pass, 0 fail`).
+
 ## [0.22.0] - 2026-12-13
 
 - **Importação em lote via Planilha `.xlsx` / `.csv` e Fatura Nubank (`src/lib/finance/xlsxImport.ts`, `src/lib/finance/csvImport.ts`, `src/router/private/finance/financeImport.controller.ts`, `src/database/tables/finance/finance.repository.ts`):**

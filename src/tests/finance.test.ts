@@ -1322,4 +1322,115 @@ describe("Finance Module Phase 1 Integration (PostgreSQL + Fastify)", () => {
         expect(exportP3.statusCode).toBe(200);
         expect(exportP3.headers["cache-control"]).toBe("private, no-store");
     });
+
+    it("filters by minAmountCents/maxAmountCents and sorts across pages in PostgreSQL with accurate pagination totals", async () => {
+        const catRes = await app.inject({
+            method: "GET",
+            url: "/finance/categories",
+            remoteAddress: "198.51.100.224",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(catRes.statusCode).toBe(200);
+        const catId = catRes.json().categories[0].id as string;
+
+        const samples = [
+            { tag: `FiltroSQL_${suffix}_1500`, amount: 1500, due: "2027-03-10" },
+            { tag: `FiltroSQL_${suffix}_3198`, amount: 3198, due: "2027-01-11" },
+            { tag: `FiltroSQL_${suffix}_3200`, amount: 3200, due: "2027-02-05" },
+            { tag: `FiltroSQL_${suffix}_12000`, amount: 12000, due: "2027-01-05" },
+        ];
+
+        for (let i = 0; i < samples.length; i++) {
+            const s = samples[i];
+            const createRes = await app.inject({
+                method: "POST",
+                url: "/finance/entries",
+                remoteAddress: "198.51.100.225",
+                headers: {
+                    authorization: `Bearer ${financeToken}`,
+                    "idempotency-key": `sql-filter-${suffix}-${i}`,
+                },
+                payload: {
+                    entryType: "payable",
+                    description: s.tag,
+                    clientId: clientAId,
+                    categoryId: catId,
+                    competenceDate: "2026-12-13",
+                    issueDate: "2026-12-13",
+                    dueDate: s.due,
+                    originalAmountCents: s.amount,
+                },
+            });
+            expect(createRes.statusCode).toBe(201);
+        }
+
+        // maxAmountCents=3198 with limit=2 must return exact SQL count=2 on 1 single page (no sparse/empty pages)
+        const maxFiltered = await app.inject({
+            method: "GET",
+            url: `/finance/entries?search=FiltroSQL_${suffix}&maxAmountCents=3198&limit=2&page=1&sortBy=amount_desc`,
+            remoteAddress: "198.51.100.226",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(maxFiltered.statusCode).toBe(200);
+        const maxJson = maxFiltered.json();
+        expect(maxJson.pagination.total).toBe(2);
+        expect(maxJson.pagination.totalPages).toBe(1);
+        expect(maxJson.entries.map((e: { netAmountCents: number }) => e.netAmountCents)).toEqual([
+            3198, 1500,
+        ]);
+
+        // minAmountCents + maxAmountCents range + due_desc sorting
+        const rangeFiltered = await app.inject({
+            method: "GET",
+            url: `/finance/entries?search=FiltroSQL_${suffix}&minAmountCents=2000&maxAmountCents=5000&sortBy=due_desc`,
+            remoteAddress: "198.51.100.227",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(rangeFiltered.statusCode).toBe(200);
+        const rangeJson = rangeFiltered.json();
+        expect(rangeJson.pagination.total).toBe(2);
+        expect(rangeJson.entries.map((e: { netAmountCents: number }) => e.netAmountCents)).toEqual([
+            3200, 3198,
+        ]);
+
+        // Cross-page sorting: page=1 limit=2 with sortBy=amount_asc must return 1500, 3198; page=2 returns 3200, 12000
+        const sortPage2 = await app.inject({
+            method: "GET",
+            url: `/finance/entries?search=FiltroSQL_${suffix}&limit=2&page=2&sortBy=amount_asc`,
+            remoteAddress: "198.51.100.228",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(sortPage2.statusCode).toBe(200);
+        expect(sortPage2.json().entries.map((e: { netAmountCents: number }) => e.netAmountCents)).toEqual([
+            3200, 12000,
+        ]);
+
+        // Security: reject SQL injection / invalid enum in sortBy and PostgreSQL BIGINT overflow in minAmountCents
+        const badSort = await app.inject({
+            method: "GET",
+            url: "/finance/entries?sortBy=due_asc;DROP%20TABLE%20financial_entries",
+            remoteAddress: "198.51.100.229",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(badSort.statusCode).toBe(400);
+
+        const hugeMinAmount = await app.inject({
+            method: "GET",
+            url: "/finance/entries?minAmountCents=999999999999999999999",
+            remoteAddress: "198.51.100.230",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(hugeMinAmount.statusCode).toBe(400);
+
+        const openDescScoped = await app.inject({
+            method: "GET",
+            url: "/finance/entries?minAmountCents=100&maxAmountCents=50000&sortBy=open_desc&limit=50",
+            remoteAddress: "198.51.100.231",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(openDescScoped.statusCode).toBe(200);
+        for (const entry of openDescScoped.json().entries as Array<{ companyId: string }>) {
+            expect(entry.companyId).toBe(companyAId);
+        }
+    });
 });

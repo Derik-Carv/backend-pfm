@@ -849,4 +849,271 @@ describe("Finance Spreadsheet Import Integration (PostgreSQL + Fastify)", () => 
             await db.delete(companies).where(eq(companies.id, tenantBId));
         }
     });
+
+    it("supports mixed batch commit with single entries, full installment groups, and pre-settled past installments", async () => {
+        const catRes = await app.inject({
+            method: "GET",
+            url: "/finance/categories",
+            remoteAddress: "198.51.100.239",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(catRes.statusCode).toBe(200);
+        const catId = catRes.json().categories[0].id as string;
+
+        const mixedKey = `mixed-inst-${suffix}`;
+        const mixedPayload = {
+            sourceFormat: "pfm_standard",
+            fileName: "misto-parcelado.xlsx",
+            entries: [
+                {
+                    entryType: "payable",
+                    description: "Compra unica - iFood",
+                    amountCents: 3198,
+                    competenceDate: "2026-12-13",
+                    issueDate: "2026-12-13",
+                    dueDate: "2027-01-11",
+                    categoryId: catId,
+                },
+                {
+                    entryType: "payable",
+                    description: "KaBuM! - NuPay - Parcela 3/4",
+                    amountCents: 10000,
+                    competenceDate: "2026-10-11",
+                    issueDate: "2026-12-13",
+                    dueDate: "2026-10-11",
+                    categoryId: catId,
+                    totalInstallments: 4,
+                    installmentDueDay: 11,
+                    installmentValueMode: "installment",
+                    preSettlement: {
+                        installments: [
+                            {
+                                installmentNumber: 1,
+                                paidLate: true,
+                                settledAt: "2026-10-15",
+                                interestCents: 500,
+                                fineCents: 0,
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const res1 = await app.inject({
+            method: "POST",
+            url: "/finance/entries-import/commit",
+            remoteAddress: "198.51.100.240",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": mixedKey,
+            },
+            payload: mixedPayload,
+        });
+        expect(res1.statusCode).toBe(201);
+        const body1 = res1.json();
+        expect(body1.importedCount).toBe(5);
+        // 3198 + (10000 + 500) + 10000 + 10000 + 10000 = 43698
+        expect(body1.totalAmountCents).toBe(43698);
+
+        const instRows = body1.entries.slice(1);
+        expect(instRows.length).toBe(4);
+        const groupIds = new Set(instRows.map((r: { installmentGroupId: string }) => r.installmentGroupId));
+        expect(groupIds.size).toBe(1);
+        expect(instRows[0].description).toBe("KaBuM! - NuPay (1/4)");
+        expect(instRows[0].status).toBe("paid");
+        expect(instRows[0].netAmountCents).toBe(10500);
+        expect(instRows[3].description).toBe("KaBuM! - NuPay (4/4)");
+        expect(instRows[3].dueDate).toBe("2027-01-11");
+        expect(instRows[3].status).toBe("pending");
+
+        // Idempotency replay returns identical 5 IDs
+        const res2 = await app.inject({
+            method: "POST",
+            url: "/finance/entries-import/commit",
+            remoteAddress: "198.51.100.241",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": mixedKey,
+            },
+            payload: mixedPayload,
+        });
+        expect(res2.statusCode).toBe(201);
+        expect(res2.json().entries.map((e: { id: string }) => e.id)).toEqual(
+            body1.entries.map((e: { id: string }) => e.id),
+        );
+    });
+
+    it("enforces security guards on installment import commit (future preSettlement, out-of-range installment, missing dueDay, 1000-row cap, overflow)", async () => {
+        const catRes = await app.inject({
+            method: "GET",
+            url: "/finance/categories",
+            remoteAddress: "198.51.100.242",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        const catId = catRes.json().categories[0].id as string;
+
+        // 1. Future installment marked as pre-settled must fail (400)
+        const futurePreRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries-import/commit",
+            remoteAddress: "198.51.100.243",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `sec-future-${suffix}`,
+            },
+            payload: {
+                sourceFormat: "pfm_standard",
+                fileName: "sec.xlsx",
+                entries: [
+                    {
+                        entryType: "payable",
+                        description: "Tentativa parcela futura quitada",
+                        amountCents: 5000,
+                        competenceDate: "2028-01-11",
+                        issueDate: "2026-12-13",
+                        dueDate: "2028-01-11",
+                        categoryId: catId,
+                        totalInstallments: 2,
+                        installmentDueDay: 11,
+                        preSettlement: {
+                            installments: [
+                                {
+                                    installmentNumber: 1,
+                                    paidLate: false,
+                                    interestCents: 0,
+                                    fineCents: 0,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        });
+        expect(futurePreRes.statusCode).toBe(400);
+
+        // 2. installmentNumber > totalInstallments must fail schema validation (400)
+        const badInstNumRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries-import/commit",
+            remoteAddress: "198.51.100.244",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `sec-num-${suffix}`,
+            },
+            payload: {
+                sourceFormat: "pfm_standard",
+                fileName: "sec.xlsx",
+                entries: [
+                    {
+                        entryType: "payable",
+                        description: "Parcela fora do intervalo",
+                        amountCents: 5000,
+                        competenceDate: "2026-10-11",
+                        issueDate: "2026-12-13",
+                        dueDate: "2026-10-11",
+                        categoryId: catId,
+                        totalInstallments: 4,
+                        installmentDueDay: 11,
+                        preSettlement: {
+                            installments: [
+                                {
+                                    installmentNumber: 5,
+                                    paidLate: false,
+                                    interestCents: 0,
+                                    fineCents: 0,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        });
+        expect(badInstNumRes.statusCode).toBe(400);
+
+        // 3. Installments > 1 without installmentDueDay must fail (400)
+        const missingDueDayRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries-import/commit",
+            remoteAddress: "198.51.100.245",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `sec-day-${suffix}`,
+            },
+            payload: {
+                sourceFormat: "pfm_standard",
+                fileName: "sec.xlsx",
+                entries: [
+                    {
+                        entryType: "payable",
+                        description: "Sem dia vencimento",
+                        amountCents: 5000,
+                        competenceDate: "2027-01-11",
+                        issueDate: "2026-12-13",
+                        dueDate: "2027-01-11",
+                        categoryId: catId,
+                        totalInstallments: 3,
+                    },
+                ],
+            },
+        });
+        expect(missingDueDayRes.statusCode).toBe(400);
+
+        // 4. Expanded entries > 1000 cap (17 x 60 = 1020) must return 400
+        const hugeBatchRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries-import/commit",
+            remoteAddress: "198.51.100.246",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `sec-cap-${suffix}`,
+            },
+            payload: {
+                sourceFormat: "pfm_standard",
+                fileName: "sec.xlsx",
+                entries: Array.from({ length: 17 }, (_v, idx) => ({
+                    entryType: "payable" as const,
+                    description: `Lote gigante ${idx + 1}`,
+                    amountCents: 1000,
+                    competenceDate: "2027-01-11",
+                    issueDate: "2026-12-13",
+                    dueDate: "2027-01-11",
+                    categoryId: catId,
+                    totalInstallments: 60,
+                    installmentDueDay: 11,
+                })),
+            },
+        });
+        expect(hugeBatchRes.statusCode).toBe(400);
+
+        // 5. Monetary overflow (amountCents * totalInstallments > MAX_SAFE_INTEGER) must return 400
+        const overflowRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries-import/commit",
+            remoteAddress: "198.51.100.247",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `sec-ovf-${suffix}`,
+            },
+            payload: {
+                sourceFormat: "pfm_standard",
+                fileName: "sec.xlsx",
+                entries: [
+                    {
+                        entryType: "payable",
+                        description: "Overflow monetario",
+                        amountCents: 800_000_000_000_000,
+                        competenceDate: "2027-01-11",
+                        issueDate: "2026-12-13",
+                        dueDate: "2027-01-11",
+                        categoryId: catId,
+                        totalInstallments: 20,
+                        installmentDueDay: 11,
+                        installmentValueMode: "installment",
+                    },
+                ],
+            },
+        });
+        expect(overflowRes.statusCode).toBe(400);
+    });
 });

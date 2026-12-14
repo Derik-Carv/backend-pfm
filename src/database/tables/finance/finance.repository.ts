@@ -289,6 +289,69 @@ function serializeSettlement(
     };
 }
 
+function stripInstallmentSuffixFromDescription(description: string): string {
+    const cleaned = description
+        .replace(
+            /\s*(?:-\s*Parcela\s+\d{1,2}\/\d{1,2}|-\s*\d{1,2}\/\d{1,2}|\(\s*\d{1,2}\/\d{1,2}\s*\))\s*$/i,
+            "",
+        )
+        .trim();
+    return cleaned.length >= 2 ? cleaned : description.trim();
+}
+
+function buildPreSettledInstallmentData(params: {
+    preSettleMap: Map<
+        number,
+        {
+            installmentNumber: number;
+            paidLate: boolean;
+            settledAt?: string;
+            interestCents: number;
+            fineCents: number;
+        }
+    >;
+    instNumber: number;
+    partDueDate: string;
+    principalPartCents: bigint;
+    today: string;
+    affectBalance: boolean;
+    baseNotes: string | null | undefined;
+}) {
+    const pre = params.preSettleMap.get(params.instNumber);
+    if (!pre) return null;
+    if (params.partDueDate >= params.today) {
+        throw new FinanceDomainError(
+            400,
+            "PAST_INSTALLMENT_REQUIRED",
+            "Apenas parcelas com vencimento anterior a hoje podem ser marcadas como já quitadas no cadastro.",
+        );
+    }
+    const preInterestCents = intToCents(pre.interestCents);
+    const preFineCents = intToCents(pre.fineCents);
+    const settledIso = pre.settledAt ?? params.partDueDate;
+    const paidAtDate = new Date(`${settledIso}T12:00:00.000Z`);
+    const chargesTotalCents = preInterestCents + preFineCents;
+    const formattedCharges = (Number(chargesTotalCents) / 100)
+        .toFixed(2)
+        .replace(".", ",");
+    const noteSuffix =
+        pre.paidLate || chargesTotalCents > 0n
+            ? `Quitada no cadastro (${params.affectBalance ? "baixa em conta" : "histórico"} · paga em ${settledIso.split("-").reverse().join("/")}${chargesTotalCents > 0n ? ` com encargos/juros de R$ ${formattedCharges}` : ""})`
+            : `Quitada no cadastro (${params.affectBalance ? "baixa em conta" : "histórico"})`;
+    const combinedNotes = params.baseNotes
+        ? `${params.baseNotes} | ${noteSuffix}`
+        : noteSuffix;
+
+    return {
+        pre,
+        preInterestCents,
+        preFineCents,
+        paidAtDate,
+        combinedNotes,
+        principalPartCents: params.principalPartCents,
+    };
+}
+
 export class FinanceRepository {
     // -------------------- Accounts --------------------
     async listAccounts(companyIds: string[]) {
@@ -973,6 +1036,15 @@ export class FinanceRepository {
             dueTo?: string;
             competenceFrom?: string;
             competenceTo?: string;
+            minAmountCents?: number;
+            maxAmountCents?: number;
+            sortBy?:
+                | "default"
+                | "due_asc"
+                | "due_desc"
+                | "amount_desc"
+                | "amount_asc"
+                | "open_desc";
             excludeIntercompany?: boolean;
             excludeCancelled?: boolean;
             search?: string;
@@ -1020,6 +1092,16 @@ export class FinanceRepository {
                 lte(financialEntries.competenceDate, filters.competenceTo),
             );
         }
+        if (filters.minAmountCents !== undefined) {
+            conditions.push(
+                gte(financialEntries.netAmountCents, BigInt(filters.minAmountCents)),
+            );
+        }
+        if (filters.maxAmountCents !== undefined) {
+            conditions.push(
+                lte(financialEntries.netAmountCents, BigInt(filters.maxAmountCents)),
+            );
+        }
         if (filters.excludeIntercompany) {
             conditions.push(eq(financialEntries.isIntercompany, false));
         }
@@ -1044,6 +1126,24 @@ export class FinanceRepository {
 
         const offset = (filters.page - 1) * filters.limit;
 
+        const openBalanceExpr = sql`CASE WHEN ${financialEntries.status} IN ('paid', 'cancelled') THEN 0::bigint ELSE GREATEST(${financialEntries.netAmountCents} - ${financialEntries.settledAmountCents}, 0::bigint) END`;
+        const orderClauses = (() => {
+            switch (filters.sortBy) {
+                case "due_desc":
+                    return [desc(financialEntries.dueDate), desc(financialEntries.createdAt)];
+                case "amount_desc":
+                    return [desc(financialEntries.netAmountCents), asc(financialEntries.dueDate)];
+                case "amount_asc":
+                    return [asc(financialEntries.netAmountCents), asc(financialEntries.dueDate)];
+                case "open_desc":
+                    return [desc(openBalanceExpr), asc(financialEntries.dueDate)];
+                case "due_asc":
+                case "default":
+                default:
+                    return [asc(financialEntries.dueDate), desc(financialEntries.createdAt)];
+            }
+        })();
+
         const rows = await db
             .select({
                 entry: financialEntries,
@@ -1061,7 +1161,7 @@ export class FinanceRepository {
                 eq(financialEntries.costCenterId, costCenters.id),
             )
             .where(whereClause)
-            .orderBy(asc(financialEntries.dueDate), desc(financialEntries.createdAt))
+            .orderBy(...orderClauses)
             .limit(filters.limit)
             .offset(offset);
 
@@ -1524,40 +1624,16 @@ export class FinanceRepository {
                 instNumber: number,
                 partDueDate: string,
                 principalPartCents: bigint,
-            ) => {
-                const pre = preSettleMap.get(instNumber);
-                if (!pre) return null;
-                if (partDueDate >= today) {
-                    throw new FinanceDomainError(
-                        400,
-                        "PAST_INSTALLMENT_REQUIRED",
-                        "Apenas parcelas com vencimento anterior a hoje podem ser marcadas como já quitadas no cadastro.",
-                    );
-                }
-                const preInterestCents = intToCents(pre.interestCents);
-                const preFineCents = intToCents(pre.fineCents);
-                const settledIso = pre.settledAt ?? partDueDate;
-                const paidAtDate = new Date(`${settledIso}T12:00:00.000Z`);
-                const chargesTotalCents = preInterestCents + preFineCents;
-                const formattedCharges = (Number(chargesTotalCents) / 100)
-                    .toFixed(2)
-                    .replace(".", ",");
-                const noteSuffix = pre.paidLate || chargesTotalCents > 0n
-                    ? `Quitada no cadastro (${affectBalance ? "baixa em conta" : "histórico"} · paga em ${settledIso.split("-").reverse().join("/")}${chargesTotalCents > 0n ? ` com encargos/juros de R$ ${formattedCharges}` : ""})`
-                    : `Quitada no cadastro (${affectBalance ? "baixa em conta" : "histórico"})`;
-                const combinedNotes = input.notes
-                    ? `${input.notes} | ${noteSuffix}`
-                    : noteSuffix;
-
-                return {
-                    pre,
-                    preInterestCents,
-                    preFineCents,
-                    paidAtDate,
-                    combinedNotes,
+            ) =>
+                buildPreSettledInstallmentData({
+                    preSettleMap,
+                    instNumber,
+                    partDueDate,
                     principalPartCents,
-                };
-            };
+                    today,
+                    affectBalance,
+                    baseNotes: input.notes,
+                });
 
             const valuesToInsert: Array<typeof financialEntries.$inferInsert> = [];
             const preSettleQueue: Array<{
@@ -3088,6 +3164,18 @@ export class FinanceRepository {
             counterpartyName?: string | null;
             documentNumber?: string | null;
             notes?: string | null;
+            totalInstallments?: number;
+            installmentDueDay?: number | null;
+            installmentValueMode?: "installment" | "total";
+            preSettlement?: {
+                installments: Array<{
+                    installmentNumber: number;
+                    paidLate: boolean;
+                    settledAt?: string;
+                    interestCents: number;
+                    fineCents: number;
+                }>;
+            };
         }>;
     }) {
         const requestHash = hashIdempotencyPayload(input.rawPayloadForHash);
@@ -3245,18 +3333,29 @@ export class FinanceRepository {
                     }
                 }
 
+                const totalExpandedCount = input.items.reduce(
+                    (acc, item) => acc + Math.max(1, item.totalInstallments ?? 1),
+                    0,
+                );
+                if (totalExpandedCount > 1000) {
+                    throw new FinanceDomainError(
+                        400,
+                        "IMPORT_BATCH_TOO_LARGE",
+                        "O lote excede o limite de 1.000 lançamentos gerados por importação.",
+                    );
+                }
+
                 const today = todayIsoBrazil();
                 const valuesToInsert: Array<
                     typeof financialEntries.$inferInsert
                 > = [];
-                let totalAmountCents = 0;
+                let totalAmountCentsBig = 0n;
 
                 for (let idx = 0; idx < input.items.length; idx++) {
                     const item = input.items[idx];
                     const amountCentsBig = runMonetaryCalculation(() =>
                         intToCents(item.amountCents, { positive: true }),
                     );
-                    totalAmountCents += item.amountCents;
 
                     const clientRow = item.clientId
                         ? clientMap.get(item.clientId) ?? null
@@ -3268,40 +3367,174 @@ export class FinanceRepository {
                         ? clientRow.cnpj || clientRow.cpf || null
                         : null;
 
-                    const status = item.dueDate < today ? "overdue" : "pending";
+                    const totalInstallments = item.totalInstallments ?? 1;
+                    const preSettleMap = new Map(
+                        (item.preSettlement?.installments ?? []).map((p) => [
+                            p.installmentNumber,
+                            p,
+                        ]),
+                    );
 
-                    valuesToInsert.push({
-                        companyId: input.companyId,
-                        entryType: item.entryType,
-                        status,
-                        description: item.description,
-                        documentNumber: item.documentNumber?.trim() || null,
-                        notes: item.notes?.trim() || null,
-                        clientId: clientRow?.id ?? null,
-                        counterpartyName: resolvedCounterpartyName,
-                        counterpartyDocument: resolvedCounterpartyDocument,
-                        serviceId: null,
-                        nfId: null,
-                        categoryId: item.categoryId,
-                        costCenterId: item.costCenterId ?? null,
-                        competenceDate: item.competenceDate,
-                        issueDate: item.issueDate,
-                        dueDate: item.dueDate,
-                        paidAt: null,
-                        originalAmountCents: amountCentsBig,
-                        discountCents: 0n,
-                        interestCents: 0n,
-                        fineCents: 0n,
-                        netAmountCents: amountCentsBig,
-                        settledAmountCents: 0n,
-                        installmentNumber: 1,
-                        totalInstallments: 1,
-                        installmentGroupId: null,
-                        isIntercompany: false,
-                        counterpartyCompanyId: null,
-                        createdBy: input.userId,
-                        idempotencyKey: `${input.idempotencyKey.slice(0, 100)}:imp:${idx + 1}`,
-                    });
+                    if (totalInstallments <= 1) {
+                        const preInfo = buildPreSettledInstallmentData({
+                            preSettleMap,
+                            instNumber: 1,
+                            partDueDate: item.dueDate,
+                            principalPartCents: amountCentsBig,
+                            today,
+                            affectBalance: false,
+                            baseNotes: item.notes?.trim() || null,
+                        });
+                        const computedStatus = preInfo
+                            ? "paid"
+                            : item.dueDate < today
+                              ? "overdue"
+                              : "pending";
+                        const entryNetCents = preInfo
+                            ? amountCentsBig +
+                              preInfo.preInterestCents +
+                              preInfo.preFineCents
+                            : amountCentsBig;
+                        totalAmountCentsBig += entryNetCents;
+
+                        valuesToInsert.push({
+                            companyId: input.companyId,
+                            entryType: item.entryType,
+                            status: computedStatus,
+                            description: item.description,
+                            documentNumber: item.documentNumber?.trim() || null,
+                            notes: preInfo
+                                ? preInfo.combinedNotes
+                                : (item.notes?.trim() || null),
+                            clientId: clientRow?.id ?? null,
+                            counterpartyName: resolvedCounterpartyName,
+                            counterpartyDocument: resolvedCounterpartyDocument,
+                            serviceId: null,
+                            nfId: null,
+                            categoryId: item.categoryId,
+                            costCenterId: item.costCenterId ?? null,
+                            competenceDate: item.competenceDate,
+                            issueDate: item.issueDate,
+                            dueDate: item.dueDate,
+                            paidAt: preInfo ? preInfo.paidAtDate : null,
+                            originalAmountCents: amountCentsBig,
+                            discountCents: 0n,
+                            interestCents: preInfo ? preInfo.preInterestCents : 0n,
+                            fineCents: preInfo ? preInfo.preFineCents : 0n,
+                            netAmountCents: entryNetCents,
+                            settledAmountCents: preInfo ? entryNetCents : 0n,
+                            installmentNumber: 1,
+                            totalInstallments: 1,
+                            installmentGroupId: null,
+                            isIntercompany: false,
+                            counterpartyCompanyId: null,
+                            createdBy: input.userId,
+                            idempotencyKey: `${input.idempotencyKey.slice(0, 100)}:imp:${idx + 1}`,
+                        });
+                    } else {
+                        const dueDay = item.installmentDueDay;
+                        if (
+                            dueDay === undefined ||
+                            dueDay === null ||
+                            !Number.isInteger(dueDay) ||
+                            dueDay < 1 ||
+                            dueDay > 31
+                        ) {
+                            throw new FinanceDomainError(
+                                400,
+                                "INSTALLMENT_DUE_DAY_REQUIRED",
+                                "Informe o dia do mês de vencimento (1 a 31) para lançamentos parcelados.",
+                            );
+                        }
+                        const totalNetCents =
+                            item.installmentValueMode === "total"
+                                ? amountCentsBig
+                                : amountCentsBig * BigInt(totalInstallments);
+                        const parts = runMonetaryCalculation(() => {
+                            centsToSafeNumber(totalNetCents);
+                            return splitAmountIntoInstallments(
+                                totalNetCents,
+                                totalInstallments,
+                            );
+                        });
+                        const groupId = uuidv7();
+                        const cleanBaseDesc = stripInstallmentSuffixFromDescription(
+                            item.description,
+                        ).slice(0, 228);
+
+                        for (let pIdx = 0; pIdx < parts.length; pIdx++) {
+                            const instNumber = pIdx + 1;
+                            const partAmount = parts[pIdx];
+                            const partDueDate = addMonthsIsoDateWithFixedDay(
+                                item.dueDate,
+                                pIdx,
+                                dueDay,
+                            );
+                            const partCompDate = addMonthsIsoDate(
+                                item.competenceDate,
+                                pIdx,
+                            );
+                            const preInfo = buildPreSettledInstallmentData({
+                                preSettleMap,
+                                instNumber,
+                                partDueDate,
+                                principalPartCents: partAmount,
+                                today,
+                                affectBalance: false,
+                                baseNotes: item.notes?.trim() || null,
+                            });
+                            const computedStatus = preInfo
+                                ? "paid"
+                                : partDueDate < today
+                                  ? "overdue"
+                                  : "pending";
+                            const entryNetCents = preInfo
+                                ? partAmount +
+                                  preInfo.preInterestCents +
+                                  preInfo.preFineCents
+                                : partAmount;
+                            totalAmountCentsBig += entryNetCents;
+
+                            valuesToInsert.push({
+                                companyId: input.companyId,
+                                entryType: item.entryType,
+                                status: computedStatus,
+                                description: `${cleanBaseDesc} (${instNumber}/${totalInstallments})`,
+                                documentNumber:
+                                    item.documentNumber?.trim() || null,
+                                notes: preInfo
+                                    ? preInfo.combinedNotes
+                                    : (item.notes?.trim() || null),
+                                clientId: clientRow?.id ?? null,
+                                counterpartyName: resolvedCounterpartyName,
+                                counterpartyDocument:
+                                    resolvedCounterpartyDocument,
+                                serviceId: null,
+                                nfId: null,
+                                categoryId: item.categoryId,
+                                costCenterId: item.costCenterId ?? null,
+                                competenceDate: partCompDate,
+                                issueDate: item.issueDate,
+                                dueDate: partDueDate,
+                                paidAt: preInfo ? preInfo.paidAtDate : null,
+                                originalAmountCents: partAmount,
+                                discountCents: 0n,
+                                interestCents: preInfo
+                                    ? preInfo.preInterestCents
+                                    : 0n,
+                                fineCents: preInfo ? preInfo.preFineCents : 0n,
+                                netAmountCents: entryNetCents,
+                                settledAmountCents: preInfo ? entryNetCents : 0n,
+                                installmentNumber: instNumber,
+                                totalInstallments,
+                                installmentGroupId: groupId,
+                                isIntercompany: false,
+                                counterpartyCompanyId: null,
+                                createdBy: input.userId,
+                                idempotencyKey: `${input.idempotencyKey.slice(0, 88)}:imp:${idx + 1}:p${instNumber}`,
+                            });
+                        }
+                    }
                 }
 
                 const inserted = await tx
@@ -3321,6 +3554,9 @@ export class FinanceRepository {
                     });
                 });
 
+                const totalAmountCents = runMonetaryCalculation(() =>
+                    centsToSafeNumber(totalAmountCentsBig),
+                );
                 const responsePayload = {
                     message: `${serialized.length} lançamento(s) importado(s) com sucesso.`,
                     importedCount: serialized.length,

@@ -252,6 +252,15 @@ export const counterpartiesListResponseSchema = z.object({
 });
 
 // ---------------- Entries & Settlements ----------------
+export const entrySortByEnum = z.enum([
+    "default",
+    "due_asc",
+    "due_desc",
+    "amount_desc",
+    "amount_asc",
+    "open_desc",
+]);
+
 export const listEntriesQuerySchema = z.object({
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -266,6 +275,19 @@ export const listEntriesQuerySchema = z.object({
     dueTo: isoDateSchema.optional(),
     competenceFrom: isoDateSchema.optional(),
     competenceTo: isoDateSchema.optional(),
+    minAmountCents: z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(900_000_000_000_000)
+        .optional(),
+    maxAmountCents: z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(900_000_000_000_000)
+        .optional(),
+    sortBy: entrySortByEnum.default("default"),
     excludeIntercompany: z
         .enum(["true", "false"])
         .transform((v) => v === "true")
@@ -709,20 +731,53 @@ export const importPreviewResponseSchema = z.object({
     rows: z.array(importPreviewRowSchema),
 });
 
-export const importCommitEntrySchema = z.object({
-    entryType: entryTypeEnum,
-    description: z.string().trim().min(2).max(240),
-    amountCents: positiveCentsSchema,
-    competenceDate: isoDateSchema,
-    issueDate: isoDateSchema,
-    dueDate: isoDateSchema,
-    categoryId: uuidSchema,
-    costCenterId: uuidSchema.nullable().optional(),
-    clientId: uuidSchema.nullable().optional(),
-    counterpartyName: z.string().trim().max(120).nullable().optional(),
-    documentNumber: z.string().trim().max(80).nullable().optional(),
-    notes: z.string().trim().max(1000).nullable().optional(),
-});
+export const importCommitEntrySchema = z
+    .object({
+        entryType: entryTypeEnum,
+        description: z.string().trim().min(2).max(240),
+        amountCents: positiveCentsSchema,
+        competenceDate: isoDateSchema,
+        issueDate: isoDateSchema,
+        dueDate: isoDateSchema,
+        categoryId: uuidSchema,
+        costCenterId: uuidSchema.nullable().optional(),
+        clientId: uuidSchema.nullable().optional(),
+        counterpartyName: z.string().trim().max(120).nullable().optional(),
+        documentNumber: z.string().trim().max(80).nullable().optional(),
+        notes: z.string().trim().max(1000).nullable().optional(),
+        totalInstallments: z.number().int().min(1).max(60).default(1),
+        installmentDueDay: z.number().int().min(1).max(31).nullable().optional(),
+        installmentValueMode: z.enum(["installment", "total"]).default("installment"),
+        preSettlement: z
+            .object({
+                installments: z.array(preSettledInstallmentSchema).min(1).max(60),
+            })
+            .optional(),
+    })
+    .superRefine((data, ctx) => {
+        if (
+            data.totalInstallments > 1 &&
+            (data.installmentDueDay === undefined || data.installmentDueDay === null)
+        ) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["installmentDueDay"],
+                message:
+                    "Informe o dia do mês de vencimento (1 a 31) para lançamentos parcelados.",
+            });
+        }
+        if (data.preSettlement?.installments) {
+            for (const inst of data.preSettlement.installments) {
+                if (inst.installmentNumber > data.totalInstallments) {
+                    ctx.addIssue({
+                        code: "custom",
+                        path: ["preSettlement", "installments"],
+                        message: `Número da parcela (${inst.installmentNumber}) excede o total de parcelas (${data.totalInstallments}).`,
+                    });
+                }
+            }
+        }
+    });
 
 export const importCommitBodySchema = z.object({
     sourceFormat: importSourceFormatEnum,
