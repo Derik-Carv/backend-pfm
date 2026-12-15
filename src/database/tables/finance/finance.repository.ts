@@ -1119,14 +1119,19 @@ export class FinanceRepository {
 
         const whereClause = and(...conditions);
 
-        const [{ count }] = await db
-            .select({ count: sql<number>`count(*)::int` })
+        const openBalanceExpr = sql`CASE WHEN ${financialEntries.status} IN ('paid', 'cancelled') THEN 0::bigint ELSE GREATEST(${financialEntries.netAmountCents} - ${financialEntries.settledAmountCents}, 0::bigint) END`;
+
+        const [{ count, totalNetCents, totalOpenCents }] = await db
+            .select({
+                count: sql<number>`count(*)::int`,
+                totalNetCents: sql<string>`COALESCE(SUM(${financialEntries.netAmountCents}), 0)::text`,
+                totalOpenCents: sql<string>`COALESCE(SUM(${openBalanceExpr}), 0)::text`,
+            })
             .from(financialEntries)
             .where(whereClause);
 
         const offset = (filters.page - 1) * filters.limit;
 
-        const openBalanceExpr = sql`CASE WHEN ${financialEntries.status} IN ('paid', 'cancelled') THEN 0::bigint ELSE GREATEST(${financialEntries.netAmountCents} - ${financialEntries.settledAmountCents}, 0::bigint) END`;
         const orderClauses = (() => {
             switch (filters.sortBy) {
                 case "due_desc":
@@ -1178,6 +1183,10 @@ export class FinanceRepository {
                 limit: filters.limit,
                 total: count,
                 totalPages: Math.max(1, Math.ceil(count / filters.limit)),
+            },
+            summary: {
+                totalNetCents: centsToSafeNumber(BigInt(totalNetCents ?? "0")),
+                totalOpenCents: centsToSafeNumber(BigInt(totalOpenCents ?? "0")),
             },
         };
     }

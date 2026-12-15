@@ -3,6 +3,16 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.24.0] - 2026-12-14
+
+- **Somatório SQL real dos títulos filtrados em `GET /finance/entries` (`src/database/tables/finance/finance.repository.ts`, `src/router/private/finance/finance.schemas.ts`):**
+  - A mesma query SQL de `COUNT(*)` passa a retornar `summary: { totalNetCents, totalOpenCents }` sobre o `WHERE` completo da busca/filtro, permitindo exibir os totais reais de todas as páginas mesmo quando a tabela estiver paginada.
+- **Catálogo geral de 45 tipos de NF + ordenação alfabética (`src/lib/defaultNfTypes.ts`, `src/database/seed.ts`, `src/database/tables/type/type.repository,.ts`):**
+  - Adicionado catálogo `DEFAULT_NF_TYPES` (45 tipos abrangendo NFS-e, NF-e, NFA-e, NFC-e/SAT, CT-e/MDF-e, NF3e/NFCom/utilidades, NFP-e, locações, notas de débito/crédito, RPA e Invoice), preservando `Serviço Prestado` e `Aquisição de Material`.
+  - `TypeRepository.findAll()` e `findActives()` ordenados por `asc(type.name)`.
+- **Testes automatizados (`src/tests/security.test.ts`, `src/tests/finance.test.ts`):**
+  - Validação dos 45 tipos contra `createTypeSchema`, unicidade e `buildSafeNfArchivePath`, e validação de `summary` cross-page em `GET /finance/entries`.
+
 ## [0.23.0] - 2026-12-13
 
 - **Parcelamento e quitação retroativa no commit em lote (`src/router/private/finance/finance.schemas.ts`, `src/database/tables/finance/finance.repository.ts`):**

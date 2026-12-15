@@ -1,6 +1,6 @@
 import { db } from "@/database/index";
 import { type } from "@/database/schema/schema";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { CreateTypeDatabaseInput, IType, Type } from "./type.interface";
 
 export class TypeRepository implements IType {
@@ -10,7 +10,10 @@ export class TypeRepository implements IType {
     }
 
     async findAll(): Promise<Type[]> {
-        return await db.query.type.findMany();
+        return await db
+            .select()
+            .from(type)
+            .orderBy(asc(type.name));
     }
 
     async findName(name: string): Promise<Type> {
@@ -37,7 +40,8 @@ export class TypeRepository implements IType {
         return await db
             .select()
             .from(type)
-            .where(eq(type.active, true));
+            .where(eq(type.active, true))
+            .orderBy(asc(type.name));
     }
 
     async findInactives(): Promise<Type[]> {

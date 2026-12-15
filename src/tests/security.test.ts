@@ -7,6 +7,7 @@ import {
 } from "@/lib/archivePath";
 import { sharedRedact } from "@/config/logger";
 import { decryptSecret, encryptSecret } from "@/lib/crypto/secrets";
+import { DEFAULT_NF_TYPES } from "@/lib/defaultNfTypes";
 import { sanitizeLegalControllerDocument } from "@/lib/lgpd/legal.constants";
 import {
     buildNfEmailContent,
@@ -123,6 +124,24 @@ describe("Critical Input Schemas", () => {
         expect(createTypeSchema.safeParse({ name: ".." }).success).toBe(false);
         expect(createTypeSchema.safeParse({ name: "../evil" }).success).toBe(false);
         expect(createTypeSchema.safeParse({ name: "Serviço Prestado" }).success).toBe(true);
+    });
+
+    it("validates every default NF type name against schema, uniqueness, and archive paths", () => {
+        expect(DEFAULT_NF_TYPES.length).toBe(45);
+        const normalized = new Set<string>();
+        for (const name of DEFAULT_NF_TYPES) {
+            expect(createTypeSchema.safeParse({ name }).success).toBe(true);
+            const key = name.trim().toLowerCase();
+            expect(normalized.has(key)).toBe(false);
+            normalized.add(key);
+
+            const archivePath = buildSafeNfArchivePath(
+                VALID_COMPANY_UUID,
+                name,
+                "12345678901234567890123456789012345678901234",
+            );
+            expect(archivePath.absolutePath.startsWith(`${ARCHIVE_ROOT}${path.sep}`)).toBe(true);
+        }
     });
 
     it("strips disallowed mass-assignment fields from NF and Service create schemas", () => {

@@ -1375,6 +1375,10 @@ describe("Finance Module Phase 1 Integration (PostgreSQL + Fastify)", () => {
         const maxJson = maxFiltered.json();
         expect(maxJson.pagination.total).toBe(2);
         expect(maxJson.pagination.totalPages).toBe(1);
+        expect(maxJson.summary).toEqual({
+            totalNetCents: 4698,
+            totalOpenCents: 4698,
+        });
         expect(maxJson.entries.map((e: { netAmountCents: number }) => e.netAmountCents)).toEqual([
             3198, 1500,
         ]);
@@ -1401,7 +1405,12 @@ describe("Finance Module Phase 1 Integration (PostgreSQL + Fastify)", () => {
             headers: { authorization: `Bearer ${financeToken}` },
         });
         expect(sortPage2.statusCode).toBe(200);
-        expect(sortPage2.json().entries.map((e: { netAmountCents: number }) => e.netAmountCents)).toEqual([
+        const sortPage2Json = sortPage2.json();
+        expect(sortPage2Json.summary).toEqual({
+            totalNetCents: 19898,
+            totalOpenCents: 19898,
+        });
+        expect(sortPage2Json.entries.map((e: { netAmountCents: number }) => e.netAmountCents)).toEqual([
             3200, 12000,
         ]);
 

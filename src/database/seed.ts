@@ -1,5 +1,6 @@
 import { db } from "@/database/index";
 import { roles, users, statusService, type, companies, userCompanies } from "@/database/schema/schema";
+import { DEFAULT_NF_TYPES } from "@/lib/defaultNfTypes";
 import { ensureDefaultFinancialCategories } from "@/lib/finance/defaultCategories";
 import { cpfClean } from "@/utils/checkCpf";
 import { hashPassword } from "@/lib/hash";
@@ -137,8 +138,7 @@ export async function startSeed() {
         }
     }
 
-    const defaultTypes = ["Serviço Prestado", "Aquisição de Material"];
-    for (const typeName of defaultTypes) {
+    for (const typeName of DEFAULT_NF_TYPES) {
         const [existing] = await db
             .select()
             .from(type)

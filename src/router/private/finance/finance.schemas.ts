@@ -540,6 +540,10 @@ export const entriesListResponseSchema = z.object({
         total: z.number().int(),
         totalPages: z.number().int(),
     }),
+    summary: z.object({
+        totalNetCents: z.number().int(),
+        totalOpenCents: z.number().int(),
+    }),
 });
 
 export const singleEntryResponseSchema = z.object({
