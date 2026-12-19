@@ -1,3 +1,4 @@
+import { getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { MovimentationRepository } from "@/database/tables/movimentation/movimentation.repository";
 import { NfRepository } from "@/database/tables/nf/nf.repository";
@@ -87,11 +88,11 @@ export async function createMovimentationController(
             message: "Movimentation created successfully",
             movimentation,
         });
-    } catch (error: any) {
-        if (error?.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
         request.log.error({ err: error }, "Error while creating movimentation");
@@ -122,11 +123,11 @@ export async function deactivateMovimentationController(
             message: "Movimentation deactivated successfully",
             movimentation,
         });
-    } catch (error: any) {
-        if (error?.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
         request.log.error({ err: error }, "Error while deactivating movimentation");

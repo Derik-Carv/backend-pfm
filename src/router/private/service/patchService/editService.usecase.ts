@@ -15,7 +15,7 @@ const servicesData = new ServicesRepository();
 
 export async function usecaseEditService(
     userId: string,
-    params: any,
+    params: { id: string },
     data: ServiceEditInput,
     accessibleCompanyIds?: string[],
 ) {

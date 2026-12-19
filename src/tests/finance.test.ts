@@ -1442,4 +1442,90 @@ describe("Finance Module Phase 1 Integration (PostgreSQL + Fastify)", () => {
             expect(entry.companyId).toBe(companyAId);
         }
     });
+
+    it("groups late-night BRT settlements (22:30-03:00 / 01:30Z next day) on the Brazil calendar day in cashflow", async () => {
+        const catRes = await app.inject({
+            method: "GET",
+            url: "/finance/categories",
+            remoteAddress: "198.51.100.232",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(catRes.statusCode).toBe(200);
+        const catId = catRes.json().categories[0].id as string;
+
+        const accRes = await app.inject({
+            method: "GET",
+            url: "/finance/accounts",
+            remoteAddress: "198.51.100.232",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(accRes.statusCode).toBe(200);
+        const tzAccountId = accRes.json().accounts[0].id as string;
+
+        const entryRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries",
+            remoteAddress: "198.51.100.233",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `tz-entry-${suffix}`,
+            },
+            payload: {
+                entryType: "receivable",
+                description: `Recebimento BRT 22h30 ${suffix}`,
+                clientId: clientAId,
+                categoryId: catId,
+                competenceDate: "2026-12-20",
+                issueDate: "2026-12-20",
+                dueDate: "2026-12-20",
+                originalAmountCents: 12345,
+            },
+        });
+        expect(entryRes.statusCode).toBe(201);
+        const entryId = entryRes.json().entries[0].id as string;
+
+        // 22:30 BRT on 2026-12-20 is 01:30 UTC on 2026-12-21
+        const settleRes = await app.inject({
+            method: "POST",
+            url: `/finance/entries/${entryId}/settle`,
+            remoteAddress: "198.51.100.234",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `tz-settle-${suffix}`,
+            },
+            payload: {
+                accountId: tzAccountId,
+                paymentMethod: "pix",
+                settledAt: "2026-12-21T01:30:00.000Z",
+                principalCents: 12345,
+            },
+        });
+        expect(settleRes.statusCode).toBe(201);
+
+        const cfDec20 = await app.inject({
+            method: "GET",
+            url: "/finance/reports/cashflow?from=2026-12-20&to=2026-12-20",
+            remoteAddress: "198.51.100.235",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(cfDec20.statusCode).toBe(200);
+        const cf20 = cfDec20.json();
+        const day20 = (cf20.series as Array<{ date: string; realizedInflowCents: number }>).find(
+            (s) => s.date === "2026-12-20",
+        );
+        expect(day20?.realizedInflowCents).toBeGreaterThanOrEqual(12345);
+
+        const cfDec21 = await app.inject({
+            method: "GET",
+            url: "/finance/reports/cashflow?from=2026-12-21&to=2026-12-21",
+            remoteAddress: "198.51.100.236",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(cfDec21.statusCode).toBe(200);
+        const cf21 = cfDec21.json();
+        const day21 = (cf21.series as Array<{ date: string; realizedInflowCents: number }>).find(
+            (s) => s.date === "2026-12-21",
+        );
+        expect(day21?.realizedInflowCents ?? 0).toBe(0);
+    });
 });

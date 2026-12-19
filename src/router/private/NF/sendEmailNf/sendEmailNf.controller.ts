@@ -1,3 +1,4 @@
+import { getErrorMessage, getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { sendEmailNfSchema, type NfSendEmailInput } from "../nf.schemas";
 import { NfRepository } from "@/database/tables/nf/nf.repository";
@@ -52,17 +53,17 @@ export const sendEmailNfController = async (
                 : undefined,
             transportUsed: sendEmail.transportUsed,
         });
-    } catch (error: any) {
+    } catch (error: unknown) {
         request.log.error({ err: error }, "Error while sending NF email");
 
-        if (error.name === "ZodError") {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "NF_FILE_NOT_FOUND") {
+        if (getErrorMessage(error) === "NF_FILE_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Fiscal note PDF file not found",
             });
@@ -78,15 +79,15 @@ export const sendEmailNfController = async (
             "EMAIL_INVALID",
         ];
 
-        if (businessErrors.includes(error.message)) {
+        if (businessErrors.includes(getErrorMessage(error))) {
             return reply.status(400).send({
-                message: error.message,
+                message: getErrorMessage(error),
             });
         }
 
         if (
-            error.message === "SMTP_NOT_CONFIGURED" ||
-            error.message === "EMAIL_SEND_FAILED"
+            getErrorMessage(error) === "SMTP_NOT_CONFIGURED" ||
+            getErrorMessage(error) === "EMAIL_SEND_FAILED"
         ) {
             return reply.status(500).send({
                 message: "Could not send fiscal note email right now",

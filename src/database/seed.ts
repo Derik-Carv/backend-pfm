@@ -1,3 +1,4 @@
+import { appLogger } from "@/config/logger";
 import { db } from "@/database/index";
 import { roles, users, statusService, type, companies, userCompanies } from "@/database/schema/schema";
 import { DEFAULT_NF_TYPES } from "@/lib/defaultNfTypes";
@@ -7,9 +8,7 @@ import { hashPassword } from "@/lib/hash";
 import { eq } from "drizzle-orm";
 
 export async function startSeed() {
-    console.log(
-        "🌱 Iniciando verificação e seed essencial do banco de dados...",
-    );
+    appLogger.info("Iniciando verificação e seed essencial do banco de dados");
 
     // 0. Seed da Mother Company padrão
     const defaultMotherId = "018f0000-0000-7000-8000-000000000001";
@@ -20,7 +19,7 @@ export async function startSeed() {
         .limit(1);
 
     if (!existingMother) {
-        console.log("🏢 Criando Mother Company padrão...");
+        appLogger.info("Criando Mother Company padrão");
         await db.insert(companies).values({
             id: defaultMotherId,
             registeredCompanyName: "Empresa Matriz Principal",
@@ -28,7 +27,7 @@ export async function startSeed() {
             cnpj: "00000000000191",
             active: true,
         });
-        console.log("✅ Mother Company padrão criada.");
+        appLogger.info("Mother Company padrão criada");
     }
 
     await ensureDefaultFinancialCategories(defaultMotherId);
@@ -54,7 +53,7 @@ export async function startSeed() {
                 .insert(roles)
                 .values({ name: roleName })
                 .returning({ id: roles.id });
-            console.log(`✅ Role '${roleName}' criada.`);
+            appLogger.info({ roleName }, "Role criada");
         }
     }
 
@@ -93,7 +92,7 @@ export async function startSeed() {
             );
         }
 
-        console.log("👤 Criando usuário admin padrão...");
+        appLogger.info("Criando usuário admin padrão");
         const cpf = await cpfClean(adminCpf);
         const hashedPassword = await hashPassword(adminPassword);
 
@@ -119,7 +118,7 @@ export async function startSeed() {
                 isDefault: true,
             });
         });
-        console.log("✅ Usuário admin criado e vinculado à Mother Company padrão.");
+        appLogger.info("Usuário admin criado e vinculado à Mother Company padrão");
     }
 
     const defaultStatuses = ["Fila", "Em Andamento", "Finalizado"];
@@ -134,7 +133,7 @@ export async function startSeed() {
             await db
                 .insert(statusService)
                 .values({ name: statusName, active: true });
-            console.log(`✅ Status '${statusName}' criado.`);
+            appLogger.info({ statusName }, "Status de serviço criado");
         }
     }
 
@@ -147,11 +146,11 @@ export async function startSeed() {
 
         if (!existing) {
             await db.insert(type).values({ name: typeName, active: true });
-            console.log(`✅ Tipo '${typeName}' criado.`);
+            appLogger.info({ typeName }, "Tipo de NF criado");
         }
     }
 
-    console.log(
-        "✅ Seed essencial finalizado: roles, administrador, status de serviço e tipos de NF.",
+    appLogger.info(
+        "Seed essencial finalizado: roles, administrador, status de serviço e tipos de NF",
     );
 }

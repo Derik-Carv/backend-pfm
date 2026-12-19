@@ -268,3 +268,13 @@ export const loggerProd = {
     redact: sharedRedact,
     ...(axiomDestination ? { stream: axiomDestination.stream } : {}),
 };
+
+import pino from "pino";
+
+const isDevLogger = (Bun.env.NODE_ENV ?? process.env.NODE_ENV) !== "production";
+
+export const appLogger = isDevLogger
+    ? pino(loggerConfig)
+    : axiomDestination
+      ? pino(loggerProd, axiomDestination.stream)
+      : pino(loggerProd);

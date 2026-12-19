@@ -1,3 +1,4 @@
+import { getErrorMessage, getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import {
     createCompanyRequestBodySchema,
@@ -19,47 +20,47 @@ export async function requestCompanyCodeController(
         const data = requestCompanyCodeBodySchema.parse(request.body);
         const result = await usecaseRequestCompanyCode(data);
         return reply.status(200).send(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
         request.log.error(error);
 
-        if (error.name === "ZodError") {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "INVALID_CPF") {
+        if (getErrorMessage(error) === "INVALID_CPF") {
             return reply.status(400).send({ message: "Invalid CPF" });
         }
 
-        if (error.message === "INVALID_CNPJ") {
+        if (getErrorMessage(error) === "INVALID_CNPJ") {
             return reply.status(400).send({ message: "Invalid CNPJ" });
         }
 
-        if (error.message === "EMAIL_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "EMAIL_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "Email is already registered" });
         }
 
-        if (error.message === "COMPANY_CNPJ_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "COMPANY_CNPJ_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "CNPJ is already registered" });
         }
 
-        if (error.message === "REQUEST_ALREADY_PENDING") {
+        if (getErrorMessage(error) === "REQUEST_ALREADY_PENDING") {
             return reply.status(409).send({
                 message: "There is already a pending registration request for this company or email",
             });
         }
 
-        if (error.message === "OTP_COOLDOWN_ACTIVE") {
+        if (getErrorMessage(error) === "OTP_COOLDOWN_ACTIVE") {
             return reply.status(429).send({
                 message: "Aguarde alguns instantes antes de solicitar um novo código",
             });
         }
 
         if (
-            error.message === "SMTP_NOT_CONFIGURED" ||
-            error.message === "EMAIL_SEND_FAILED"
+            getErrorMessage(error) === "SMTP_NOT_CONFIGURED" ||
+            getErrorMessage(error) === "EMAIL_SEND_FAILED"
         ) {
             return reply.status(500).send({
                 message: "Could not send verification email right now",
@@ -91,43 +92,43 @@ export async function createCompanyRequestController(
                 : {}),
             request: created.request,
         });
-    } catch (error: any) {
+    } catch (error: unknown) {
         request.log.error(error);
 
-        if (error.name === "ZodError") {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "INVALID_CPF") {
+        if (getErrorMessage(error) === "INVALID_CPF") {
             return reply.status(400).send({ message: "Invalid CPF" });
         }
 
-        if (error.message === "INVALID_CNPJ") {
+        if (getErrorMessage(error) === "INVALID_CNPJ") {
             return reply.status(400).send({ message: "Invalid CNPJ" });
         }
 
-        if (error.message === "INVALID_OR_EXPIRED_CODE") {
+        if (getErrorMessage(error) === "INVALID_OR_EXPIRED_CODE") {
             return reply.status(400).send({
                 message: "Invalid or expired verification code",
             });
         }
 
-        if (error.message === "COMPANY_CNPJ_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "COMPANY_CNPJ_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "CNPJ is already registered" });
         }
 
-        if (error.message === "EMAIL_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "EMAIL_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "Admin email is already registered" });
         }
 
-        if (error.message === "CPF_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "CPF_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "Admin CPF is already registered" });
         }
 
-        if (error.message === "REQUEST_ALREADY_PENDING") {
+        if (getErrorMessage(error) === "REQUEST_ALREADY_PENDING") {
             return reply.status(409).send({
                 message: "There is already a pending registration request for these details",
             });

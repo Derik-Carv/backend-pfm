@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { NfRepository } from "@/database/tables/nf/nf.repository";
-import { TypeRepository } from "@/database/tables/type/type.repository,";
+import { TypeRepository } from "@/database/tables/type/type.repository";
 import { hasTenantAccess } from "@/lib/tenant";
 import { assertValidPdfBuffer, updateNfPdf, validateNfPdf } from "../create/createNf.pdf";
 

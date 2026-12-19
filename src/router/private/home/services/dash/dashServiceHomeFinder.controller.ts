@@ -1,3 +1,4 @@
+import { getErrorMessage, getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { usecaseMyServicesHomeFind } from "./dashServiceHomeFinder.usecase";
 import { getServicesFinderParamsSchema } from "../services.schemas";
@@ -24,35 +25,35 @@ export const getServicesHomeFinderController = async (
             message: "Get find services home overview with success",
             finder: menuData,
         });
-    } catch (error: any) {
-        if (error.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "USER_NOT_FOUND") {
+        if (getErrorMessage(error) === "USER_NOT_FOUND") {
             return reply.status(404).send({
                 message: "User not found",
             });
         }
 
-        if (error.message === "TYPE_OR_FINDER_ERROR") {
+        if (getErrorMessage(error) === "TYPE_OR_FINDER_ERROR") {
             return reply.status(404).send({
                 message: "Type of finder not found",
             });
         }
 
-        if (error.message === "ROLE_NOT_FOUND") {
+        if (getErrorMessage(error) === "ROLE_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Role not found",
             });
         }
 
         if (
-            error.message === "ROLE_ACESS_DENIED" ||
-            error.message === "USER_ACESS_DENIED"
+            getErrorMessage(error) === "ROLE_ACESS_DENIED" ||
+            getErrorMessage(error) === "USER_ACESS_DENIED"
         ) {
             return reply.status(403).send({
                 message: "Access denied",

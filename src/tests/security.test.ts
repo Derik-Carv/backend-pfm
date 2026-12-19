@@ -19,7 +19,11 @@ import {
     SMTP_PROVIDER_IDS,
 } from "@/lib/nodemailer/smtpProviders";
 import { hasTenantAccess, isValidUuid } from "@/lib/tenant";
-import { assertValidPdfBuffer } from "@/router/private/NF/create/createNf.pdf";
+import {
+    assertValidPdfBuffer,
+    NfPdfInconsistencyError,
+    validateNfPdfText,
+} from "@/router/private/NF/create/createNf.pdf";
 import {
     nfAccessKeySchema,
     nfCreateBaseSchema,
@@ -107,6 +111,98 @@ describe("PDF Magic-Byte & Size Validation", () => {
         expect(() =>
             assertValidPdfBuffer(Buffer.from("%PDF-1.7\n%valid")),
         ).not.toThrow();
+    });
+
+    it("validates National NFS-e (50-char key), NF-e DANFE (44-digit spaced key), CT-e DACTE, and rejects tampered PDFs", () => {
+        const nfseText = [
+            "DANFSe v2.0 - Documento Auxiliar da NFS-e",
+            "CHAVE DE ACESSO DA NFS-e 1502400226703647900019700000000000172612700006HWO0",
+            "NÚMERO DA NFS-e 17",
+            "DATA E HORA DA EMISSÃO DA NFS-e 10/12/2026 14:30:00",
+            "VALOR TOTAL DA NFS-e VALOR DA OPERAÇÃO / SERVIÇO R$ 2.200,00",
+        ].join(" ");
+
+        expect(() =>
+            validateNfPdfText(nfseText, {
+                numberNf: "17",
+                acessKey: "1502400226703647900019700000000000172612700006HWO0",
+                emissionDate: "2026-12-10",
+                totalValue: 2200,
+            }),
+        ).not.toThrow();
+
+        expect(() =>
+            validateNfPdfText(nfseText, {
+                numberNf: "17",
+                acessKey: "1502400226703647900019700000000000172612700006HWO0",
+                emissionDate: "2026-12-10",
+                totalValue: 9999,
+            }),
+        ).toThrow(NfPdfInconsistencyError);
+
+        const danfeKeySpaced = "3526 1212 3456 7800 0195 5500 1000 0012 3410 0001 2345";
+        const danfeKeyCompact = danfeKeySpaced.replace(/\s+/g, "");
+        const danfeText = [
+            "DANFE Documento Auxiliar da Nota Fiscal Eletrônica",
+            "Nº 000.001.234 SÉRIE 001",
+            `CHAVE DE ACESSO ${danfeKeySpaced}`,
+            "DATA DA EMISSÃO 15/12/2026",
+            "VALOR TOTAL DA NOTA 1.450,75",
+        ].join(" ");
+
+        expect(() =>
+            validateNfPdfText(danfeText, {
+                numberNf: "1234",
+                acessKey: danfeKeyCompact,
+                emissionDate: "2026-12-15",
+                totalValue: 1450.75,
+            }),
+        ).not.toThrow();
+
+        expect(() =>
+            validateNfPdfText(danfeText, {
+                numberNf: "1234",
+                acessKey: danfeKeyCompact,
+                emissionDate: "2026-12-15",
+                totalValue: 1450.76,
+            }),
+        ).toThrow(NfPdfInconsistencyError);
+
+        const cteKey = "41261298765432000110570010000005551000005551";
+        const cteText = [
+            "DACTE Documento Auxiliar do Conhecimento de Transporte Eletrônico",
+            "NÚMERO 555",
+            `CHAVE DE ACESSO ${cteKey}`,
+            "DATA E HORA DE EMISSÃO 18/12/2026 09:15:00",
+            "VALOR TOTAL DO SERVIÇO R$ 380,00",
+        ].join(" ");
+
+        expect(() =>
+            validateNfPdfText(cteText, {
+                numberNf: "555",
+                acessKey: cteKey,
+                emissionDate: "2026-12-18",
+                totalValue: 380,
+            }),
+        ).not.toThrow();
+
+        expect(() =>
+            validateNfPdfText(cteText, {
+                numberNf: "555",
+                acessKey: "41261298765432000110570010000005551000009999",
+                emissionDate: "2026-12-18",
+                totalValue: 380,
+            }),
+        ).toThrow(NfPdfInconsistencyError);
+
+        expect(() =>
+            validateNfPdfText("Documento aleatório sem nenhum dado fiscal válido", {
+                numberNf: "1",
+                acessKey: cteKey,
+                emissionDate: "2026-12-18",
+                totalValue: 100,
+            }),
+        ).toThrow(NfPdfInconsistencyError);
     });
 });
 

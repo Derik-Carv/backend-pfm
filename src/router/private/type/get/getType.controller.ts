@@ -1,5 +1,6 @@
+import { getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { TypeRepository } from "@/database/tables/type/type.repository,";
+import { TypeRepository } from "@/database/tables/type/type.repository";
 import {
     createTypeSchema,
     typeIdParamsSchema,
@@ -29,9 +30,9 @@ export async function createTypeController(
         }
         const type = await repository.create({ name, active: true });
         return reply.status(201).send({ message: "Type created successfully", type });
-    } catch (error: any) {
-        if (error?.name === "ZodError") {
-            return reply.status(400).send({ message: "Validation error", issues: error.errors });
+    } catch (error: unknown) {
+        if (isZodError(error)) {
+            return reply.status(400).send({ message: "Validation error", issues: getZodIssues(error) });
         }
         request.log.error({ err: error }, "Error while creating type");
         return reply.status(500).send({ message: "Internal server error while creating type" });
@@ -49,11 +50,11 @@ export async function deactivateTypeController(
         return reply
             .status(200)
             .send({ message: "Type deactivated successfully", type });
-    } catch (error: any) {
-        if (error?.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply
                 .status(400)
-                .send({ message: "Validation error", issues: error.errors });
+                .send({ message: "Validation error", issues: getZodIssues(error) });
         }
         request.log.error({ err: error }, "Error while deactivating type");
         return reply

@@ -1,3 +1,4 @@
+import { getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { UsersRepository } from "@/database/tables/users/users.repository";
@@ -71,11 +72,11 @@ export async function accountRoutes(app: FastifyInstance) {
                 passwordChangeRequired: false,
                 token,
             });
-        } catch (error: any) {
-            if (error?.name === "ZodError") {
+        } catch (error: unknown) {
+            if (isZodError(error)) {
                 return reply.status(400).send({
                     message: "Validation error",
-                    issues: error.errors,
+                    issues: getZodIssues(error),
                 });
             }
             request.log.error({ err: error }, "Error while changing password");

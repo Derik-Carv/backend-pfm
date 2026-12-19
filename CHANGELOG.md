@@ -3,6 +3,18 @@
 Registro das alterações relevantes do backend. Toda mudança de rota, contrato,
 permissão, banco, produção ou auditoria deve ser adicionada aqui.
 
+## [0.24.1] - 2026-12-19
+
+- **Segurança & Dependências (`bun.lock`, `src/router/private/NF/create/createNf.pdf.ts`):**
+  - Atualizado `semver` (`7.8.5 → 7.8.6`) via `bun audit fix`.
+  - Extraída `validateNfPdfText` com suporte multi-documento (NFS-e Nacional, NF-e/DANFE, CT-e/DACTE, NFC-e/DANFC-e, NF3e/NFCom), mantendo validação antifraude estrita sobre número, chave de acesso (44/50 chars), data de emissão e valor total.
+- **Fuso horário no Fluxo de Caixa (`src/database/tables/finance/finance.reports.ts`):**
+  - Corrigidos os limites de consulta (`-03:00`) e o agrupamento de `settledAt` via `getBrazilTodayIso` (`America/Sao_Paulo`) para evitar deslocamento de baixas feitas após as 21h BRT.
+- **Clean Code, Modularização & Higiene do Repositório:**
+  - Eliminadas todas as 39 ocorrências de `: any`/`as any` em `src/` (`src/lib/errors.ts`, `AnyPgColumn` no `schema.ts`, controllers tipados com `unknown`), todos os 12 `console.log` (migrados para `appLogger` Pino em `src/config/logger.ts`) e o warning `[FSTDEP023]` do Fastify (`AppLogController extends LogController` em `src/app.ts`).
+  - Renomeado `type.repository,.ts` → `type.repository.ts` e extraídos `finance.serializers.ts` e `finance.reports.ts` a partir de `finance.repository.ts`.
+  - Documentação interna `.md` movida para `docs/` ignorada no `.gitignore` (mantendo apenas `README.md`, `CHANGELOG.md` e `docs/index.html` no repositório).
+
 ## [0.24.0] - 2026-12-14
 
 - **Somatório SQL real dos títulos filtrados em `GET /finance/entries` (`src/database/tables/finance/finance.repository.ts`, `src/router/private/finance/finance.schemas.ts`):**

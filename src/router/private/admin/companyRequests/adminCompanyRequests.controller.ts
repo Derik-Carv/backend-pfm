@@ -1,3 +1,4 @@
+import { getErrorMessage, isZodError } from "@/lib/errors";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import {
     companyRequestIdParamsSchema,
@@ -41,22 +42,22 @@ export async function approveCompanyRequestController(
             message: "Empresa aprovada com sucesso",
             ...result,
         });
-    } catch (error: any) {
+    } catch (error: unknown) {
         request.log.error({ err: error }, "Error approving company request");
 
-        if (error.message === "REQUEST_NOT_FOUND") {
+        if (getErrorMessage(error) === "REQUEST_NOT_FOUND") {
             return reply.status(404).send({ message: "Registration request not found" });
         }
-        if (error.message === "REQUEST_ALREADY_REVIEWED") {
+        if (getErrorMessage(error) === "REQUEST_ALREADY_REVIEWED") {
             return reply.status(409).send({ message: "Registration request has already been reviewed" });
         }
-        if (error.message === "COMPANY_CNPJ_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "COMPANY_CNPJ_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "CNPJ is already registered" });
         }
-        if (error.message === "EMAIL_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "EMAIL_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "Admin email is already registered" });
         }
-        if (error.message === "CPF_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "CPF_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "Admin CPF is already registered" });
         }
 
@@ -80,16 +81,16 @@ export async function rejectCompanyRequestController(
             message: "Solicitação recusada",
             request: updated,
         });
-    } catch (error: any) {
+    } catch (error: unknown) {
         request.log.error({ err: error }, "Error rejecting company request");
 
-        if (error.name === "ZodError") {
+        if (isZodError(error)) {
             return reply.status(400).send({ message: "Validation error" });
         }
-        if (error.message === "REQUEST_NOT_FOUND") {
+        if (getErrorMessage(error) === "REQUEST_NOT_FOUND") {
             return reply.status(404).send({ message: "Registration request not found" });
         }
-        if (error.message === "REQUEST_ALREADY_REVIEWED") {
+        if (getErrorMessage(error) === "REQUEST_ALREADY_REVIEWED") {
             return reply.status(409).send({ message: "Registration request has already been reviewed" });
         }
 

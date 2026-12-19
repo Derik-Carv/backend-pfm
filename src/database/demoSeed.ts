@@ -1,3 +1,4 @@
+import { appLogger } from "@/config/logger";
 import { createHash } from "node:crypto";
 import { inArray } from "drizzle-orm";
 import { db } from "@/database/index";
@@ -226,7 +227,12 @@ export async function seedDemoData(roleMap: Record<string, string>) {
         await db.insert(movimentation).values(batch).onConflictDoNothing();
     });
 
-    console.log(
-        `✅ Dados de demonstração verificados: ${CLIENT_COUNT} clientes, ${USER_COUNT} usuários e ${SERVICE_COUNT} serviços/movimentações.`,
+    appLogger.info(
+        {
+            clients: CLIENT_COUNT,
+            users: USER_COUNT,
+            services: SERVICE_COUNT,
+        },
+        "Dados de demonstração verificados",
     );
 }

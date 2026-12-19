@@ -1,3 +1,4 @@
+import { getErrorMessage, getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import {
     serviceEditBaseSchema,
@@ -6,7 +7,7 @@ import {
 import { usecaseEditService } from "./editService.usecase";
 
 export const editServicesController = async (
-    request: FastifyRequest<{ Body: ServiceEditInput }>,
+    request: FastifyRequest<{ Params: { id: string }; Body: ServiceEditInput }>,
     reply: FastifyReply,
 ) => {
     try {
@@ -26,54 +27,54 @@ export const editServicesController = async (
             message: "Edited service with sucess",
             service: editService,
         });
-    } catch (error: any) {
-        if (error.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "ROLE_NOT_FOUND") {
+        if (getErrorMessage(error) === "ROLE_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Role not found",
             });
         }
 
-        if (error.message === "USER_NOT_FOUND") {
+        if (getErrorMessage(error) === "USER_NOT_FOUND") {
             return reply.status(404).send({
                 message: "User not found",
             });
         }
 
-        if (error.message === "ROLE_ACESS_DENIED") {
+        if (getErrorMessage(error) === "ROLE_ACESS_DENIED") {
             return reply.status(403).send({
                 message: "Access denied",
             });
         }
 
         if (
-            error.message === "NEW_SERVICE_DETAILS_INVALID" ||
-            error.message === "NEW_SERVICE_STATUS_INVALID"
+            getErrorMessage(error) === "NEW_SERVICE_DETAILS_INVALID" ||
+            getErrorMessage(error) === "NEW_SERVICE_STATUS_INVALID"
         ) {
             return reply.status(400).send({
                 message: "Invalid service details or status",
             });
         }
 
-        if (error.message === "STATUS_SERVICE_NOT_FOUND") {
+        if (getErrorMessage(error) === "STATUS_SERVICE_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Status service not found",
             });
         }
 
-        if (error.message === "CLIENT_NOT_FOUND") {
+        if (getErrorMessage(error) === "CLIENT_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Client service not found",
             });
         }
 
-        if (error.message === "SERVICE_NOT_FOUND") {
+        if (getErrorMessage(error) === "SERVICE_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Service not found",
             });

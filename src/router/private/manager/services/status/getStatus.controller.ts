@@ -1,3 +1,4 @@
+import { getErrorMessage, getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { usecaseGetStatusService } from "./getStatus.usecase";
 
@@ -14,33 +15,33 @@ export const getStatusServiceController = async (
             message: "Status service found",
             status: status,
         });
-    } catch (error: any) {
-        if (error.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "ROLE_NOT_FOUND") {
+        if (getErrorMessage(error) === "ROLE_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Role not found",
             });
         }
 
-        if (error.message === "USER_NOT_FOUND") {
+        if (getErrorMessage(error) === "USER_NOT_FOUND") {
             return reply.status(404).send({
                 message: "User not found",
             });
         }
 
-        if (error.message === "STATUS_SERVICE_NOT_FOUND") {
+        if (getErrorMessage(error) === "STATUS_SERVICE_NOT_FOUND") {
             return reply.status(404).send({
                 message: "Status service not found",
             });
         }
 
-        if (error.message === "ROLE_ACESS_DENIED") {
+        if (getErrorMessage(error) === "ROLE_ACESS_DENIED") {
             return reply.status(403).send({
                 message: "Access denied",
             });

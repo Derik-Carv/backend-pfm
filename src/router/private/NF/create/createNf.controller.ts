@@ -1,10 +1,11 @@
+import { getErrorMessage, getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { nfCreateBaseSchema, type NfCreateInput } from "../nf.schemas";
 import { ClientRepository } from "@/database/tables/clients/clients.repository";
 import { UsersRepository } from "@/database/tables/users/users.repository";
 import { RoleRepository } from "@/database/tables/roles/roles.repository";
 import { injejctCreateNf } from "./createNf.usecase";
-import { TypeRepository } from "@/database/tables/type/type.repository,";
+import { TypeRepository } from "@/database/tables/type/type.repository";
 import { ServicesRepository } from "@/database/tables/services/services.repository";
 import { NfRepository } from "@/database/tables/nf/nf.repository";
 import { NfPdfInconsistencyError } from "./createNf.pdf";
@@ -74,7 +75,7 @@ export const createNfServicesController = async (
             message: "Create nf with sucess",
             nf: newNf,
         });
-    } catch (error: any) {
+    } catch (error: unknown) {
         request.log.error(
             {
                 err: error,
@@ -90,14 +91,14 @@ export const createNfServicesController = async (
             "Error while creating NF",
         );
 
-        if (error.name === "ZodError") {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "PDF_FILE_TOO_LARGE") {
+        if (getErrorMessage(error) === "PDF_FILE_TOO_LARGE") {
             return reply.status(413).send({
                 message: "PDF file exceeds maximum allowed size",
             });
@@ -117,11 +118,11 @@ export const createNfServicesController = async (
         ];
 
         if (
-            businessErrors400.includes(error.message) ||
+            businessErrors400.includes(getErrorMessage(error)) ||
             error instanceof NfPdfInconsistencyError
         ) {
             return reply.status(400).send({
-                message: error.message,
+                message: getErrorMessage(error),
             });
         }
 
@@ -137,17 +138,17 @@ export const createNfServicesController = async (
             "MOVIMENTATION_NOT_FOUND",
         ];
 
-        if (businessErrors404.includes(error.message)) {
+        if (businessErrors404.includes(getErrorMessage(error))) {
             return reply.status(404).send({
-                message: error.message,
+                message: getErrorMessage(error),
             });
         }
 
         const businessErrors500 = ["ERROR_CREATE_NF", "ERROR_UPDATE_FILE"];
 
-        if (businessErrors500.includes(error.message)) {
+        if (businessErrors500.includes(getErrorMessage(error))) {
             return reply.status(500).send({
-                message: error.message,
+                message: getErrorMessage(error),
             });
         }
 

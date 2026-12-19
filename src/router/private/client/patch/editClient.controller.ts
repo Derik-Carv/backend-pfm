@@ -1,3 +1,4 @@
+import { getErrorMessage, getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { editClientSchema, type EditClientInput } from "../client.schemas";
 import { ClientRepository } from "@/database/tables/clients/clients.repository";
@@ -31,57 +32,57 @@ export const editClientController = async (
             message: "Client edited with sucess",
             client: responseClient,
         });
-    } catch (error: any) {
-        if (error.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
-        if (error.message === "INVALID_CPF") {
+        if (getErrorMessage(error) === "INVALID_CPF") {
             return reply.status(400).send({ message: "Invalid CPF" });
         }
 
-        if (error.message === "ID_CLIENT_NOT_DEFINED") {
+        if (getErrorMessage(error) === "ID_CLIENT_NOT_DEFINED") {
             return reply.status(400).send({ message: "Client ID is required" });
         }
 
         if (
-            error.message === "USER_NOT_FOUND" ||
-            error.message === "ROLE_NOT_FOUND"
+            getErrorMessage(error) === "USER_NOT_FOUND" ||
+            getErrorMessage(error) === "ROLE_NOT_FOUND"
         ) {
             return reply
                 .status(404)
                 .send({ message: "User or role not found" });
         }
 
-        if (error.message === "ROLE_ACESS_DENIED") {
+        if (getErrorMessage(error) === "ROLE_ACESS_DENIED") {
             return reply.status(403).send({
                 message: "Access denied",
             });
         }
 
-        if (error.message === "COMPANY_NAME_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "COMPANY_NAME_ALREADY_EXISTS") {
             return reply
                 .status(409)
                 .send({ message: "Registered Company Name already in use" });
         }
-        if (error.message === "TRADE_NAME_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "TRADE_NAME_ALREADY_EXISTS") {
             return reply
                 .status(409)
                 .send({ message: "Trade Name already in use" });
         }
 
-        if (error.message === "CPF_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "CPF_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "CPF already in use" });
         }
 
-        if (error.message === "CNPJ_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "CNPJ_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "CNPJ already in use" });
         }
 
-        if (error.message === "EMAIL_ALREADY_EXISTS") {
+        if (getErrorMessage(error) === "EMAIL_ALREADY_EXISTS") {
             return reply.status(409).send({ message: "Email already in use" });
         }
 

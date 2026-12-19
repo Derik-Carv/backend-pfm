@@ -12,6 +12,7 @@ import {
     varchar,
     index,
     uniqueIndex,
+    type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { v7 as uuidv7 } from "uuid";
 import { relations, sql } from "drizzle-orm";
@@ -61,7 +62,7 @@ export const companies = pgTable(
         billingSmtpPassTag: text("billing_smtp_pass_tag"),
         billingSmtpKeyId: text("billing_smtp_key_id"),
         billingSmtpUpdatedAt: timestamp("billing_smtp_updated_at"),
-        motherId: uuid("mother_id").references((): any => companies.id),
+        motherId: uuid("mother_id").references((): AnyPgColumn => companies.id),
         active: boolean("active").default(true).notNull(),
         createdAt: timestamp("created_at").defaultNow().notNull(),
         updatedAt: timestamp("updated_at")
@@ -627,7 +628,7 @@ export const financialCategories = pgTable(
         companyId: uuid("company_id")
             .notNull()
             .references(() => companies.id),
-        parentId: uuid("parent_id").references((): any => financialCategories.id),
+        parentId: uuid("parent_id").references((): AnyPgColumn => financialCategories.id),
         code: varchar("code", { length: 30 }).notNull(),
         name: text("name").notNull(),
         kind: text("kind").notNull(),
@@ -870,7 +871,7 @@ export const financialSettlements = pgTable(
             .references(() => financialAccounts.id),
         settlementType: text("settlement_type").notNull(),
         reversedSettlementId: uuid("reversed_settlement_id").references(
-            (): any => financialSettlements.id,
+            (): AnyPgColumn => financialSettlements.id,
         ),
         paymentMethod: text("payment_method").notNull(),
         settledAt: timestamp("settled_at").notNull(),

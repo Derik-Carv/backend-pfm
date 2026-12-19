@@ -1,4 +1,4 @@
-import fastify from "fastify";
+import fastify, { LogController, type FastifyRequest } from "fastify";
 import { APP_VERSION } from "@/config/version";
 import cors from "@fastify/cors";
 import { corsOptions } from "./policies/cors";
@@ -45,10 +45,16 @@ const trustProxy: boolean | string =
           ? true
           : trustProxyEnv;
 
+class AppLogController extends LogController {
+    override isLogDisabled(request: FastifyRequest): boolean {
+        return request.url === "/public/health";
+    }
+}
+
 // define fastify and logger configuration
 export const app = fastify({
     logger: isDev ? loggerConfig : loggerProd,
-    disableRequestLogging: (req) => req.url === "/public/health",
+    logController: new AppLogController(),
     trustProxy,
     bodyLimit: 1024 * 1024,
     connectionTimeout: 10_000,

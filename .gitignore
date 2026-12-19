@@ -56,11 +56,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .cache
 *.tsbuildinfo
 
-# Local review notes
-/AVALIACAO-ROTAS.md
-/SECURITY-IMPROVEMENTS.md
-/IMPLEMENTACAO_NFSE_ADN.md
-/PLANEJAMENTO_MULTI_TENANT_MOTHER.md
+# Local internal documentation (keep docs/index.html tracked)
+/docs/*
+!/docs/index.html
 
 # IntelliJ based IDEs
 .idea

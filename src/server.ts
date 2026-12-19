@@ -1,4 +1,4 @@
-import { flushLogger } from "@/config/logger";
+import { appLogger, flushLogger } from "@/config/logger";
 import { closeDatabase } from "@/database/index";
 import { startSeed } from "@/database/seed";
 import { runDailyBillingRemindersJob } from "@/lib/finance/billingReminders";
@@ -14,28 +14,28 @@ const REMINDER_JOB_INTERVAL_MS = 60 * 60 * 1000;
         await startSeed();
 
         void runLgpdRetentionCleanup().catch((cleanupError) => {
-            console.error("Failed initial LGPD retention cleanup:", cleanupError);
+            appLogger.error({ err: cleanupError }, "Failed initial LGPD retention cleanup");
         });
         const cleanupTimer = setInterval(() => {
             void runLgpdRetentionCleanup().catch((cleanupError) => {
-                console.error("Failed periodic LGPD retention cleanup:", cleanupError);
+                appLogger.error({ err: cleanupError }, "Failed periodic LGPD retention cleanup");
             });
         }, RETENTION_INTERVAL_MS);
         cleanupTimer.unref();
 
         void runDailyBillingRemindersJob().catch((reminderError) => {
-            console.error("Failed initial billing reminders job:", reminderError);
+            appLogger.error({ err: reminderError }, "Failed initial billing reminders job");
         });
         const reminderTimer = setInterval(() => {
             void runDailyBillingRemindersJob().catch((reminderError) => {
-                console.error("Failed periodic billing reminders job:", reminderError);
+                appLogger.error({ err: reminderError }, "Failed periodic billing reminders job");
             });
         }, REMINDER_JOB_INTERVAL_MS);
         reminderTimer.unref();
 
         const { app } = await import("@/app");
         const address = await app.listen({ port: PORT, host: HOST });
-        console.log(`🚀 Server is running on: ${address}`);
+        appLogger.info({ address }, "Server is running");
 
         let isShuttingDown = false;
         const shutdown = async (signal: string) => {
@@ -45,12 +45,12 @@ const REMINDER_JOB_INTERVAL_MS = 60 * 60 * 1000;
             isShuttingDown = true;
 
             const forceExit = setTimeout(() => {
-                console.error(`Forced exit after ${signal} shutdown timeout.`);
+                appLogger.error({ signal }, "Forced exit after shutdown timeout");
                 process.exit(1);
             }, 10_000);
             forceExit.unref();
 
-            console.log(`Received ${signal}, shutting down gracefully...`);
+            appLogger.info({ signal }, "Received shutdown signal, shutting down gracefully");
             clearInterval(cleanupTimer);
             clearInterval(reminderTimer);
 
@@ -61,7 +61,7 @@ const REMINDER_JOB_INTERVAL_MS = 60 * 60 * 1000;
                 clearTimeout(forceExit);
                 process.exit(0);
             } catch (shutdownErr) {
-                console.error("Error during graceful shutdown:", shutdownErr);
+                appLogger.error({ err: shutdownErr }, "Error during graceful shutdown");
                 process.exit(1);
             }
         };
@@ -73,7 +73,7 @@ const REMINDER_JOB_INTERVAL_MS = 60 * 60 * 1000;
             void shutdown("SIGINT");
         });
     } catch (err) {
-        console.error("Failed to initialize the server.", err);
+        appLogger.error({ err }, "Failed to initialize the server");
         process.exit(1);
     }
 })();

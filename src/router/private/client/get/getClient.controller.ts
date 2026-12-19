@@ -1,3 +1,4 @@
+import { getZodIssues, isZodError } from "@/lib/errors";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { injectUseCaseActiveClients } from "./getClient.usecase";
 import { paginationQuerySchema } from "@/router/pagination.schema";
@@ -26,11 +27,11 @@ export async function getClientsController(
             clients: result.list,
             pagination: result.pagination,
         });
-    } catch (error: any) {
-        if (error.name === "ZodError") {
+    } catch (error: unknown) {
+        if (isZodError(error)) {
             return reply.status(400).send({
                 message: "Validation error",
-                issues: error.errors,
+                issues: getZodIssues(error),
             });
         }
 
