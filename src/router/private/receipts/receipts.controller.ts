@@ -462,20 +462,39 @@ export async function exportReceiptsController(
                 .send(csvContent);
         }
 
+        const MAX_ZIP_FILES = 100;
+        const MAX_ZIP_TOTAL_BYTES = 50 * 1024 * 1024;
+        const csvBuffer = Buffer.from(csvContent, "utf8");
+        let totalZipBytes = csvBuffer.length;
+        let attachedCount = 0;
+
         const zipEntries: Array<{ name: string; data: Buffer }> = [
             {
                 name: "resumo-comprovantes.csv",
-                data: Buffer.from(csvContent, "utf8"),
+                data: csvBuffer,
             },
         ];
 
         for (let idx = 0; idx < rows.length; idx += 1) {
             const { receipt } = rows[idx];
             if (!receipt.filePath) continue;
+            if (attachedCount >= MAX_ZIP_FILES) {
+                return reply.status(413).send({
+                    message: `O pacote ZIP excede o limite de ${MAX_ZIP_FILES} anexos por exportação. Filtre um período menor.`,
+                });
+            }
             try {
                 const candidate = resolveSafeArchivePath(receipt.filePath);
                 const realPath = await verifyRealArchivePath(candidate);
+                const stat = await fs.stat(realPath);
+                if (totalZipBytes + stat.size > MAX_ZIP_TOTAL_BYTES) {
+                    return reply.status(413).send({
+                        message: "O pacote ZIP excede o limite de 50 MB por exportação. Filtre um período menor.",
+                    });
+                }
                 const fileData = await fs.readFile(realPath);
+                totalZipBytes += fileData.length;
+                attachedCount += 1;
                 const ext = path.extname(realPath) || ".bin";
                 const baseSlug =
                     receipt.title

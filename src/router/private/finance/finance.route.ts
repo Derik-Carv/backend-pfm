@@ -11,6 +11,7 @@ import {
     createCostCenterController,
     createEntryController,
     createEntryFromServiceController,
+    exportCashflowReportController,
     exportReportController,
     getEntryController,
     listAccountsController,
@@ -28,6 +29,7 @@ import {
 import {
     agingReportOptions,
     cancelEntryOptions,
+    cashflowExportOptions,
     cashflowReportOptions,
     commitImportEntriesOptions,
     createAccountOptions,
@@ -183,6 +185,11 @@ export async function financeRoutes(app: FastifyInstance) {
             "/settlements/:id/reverse",
             reverseSettlementOptions,
             reverseSettlementController,
+        );
+        writeRoutes.get(
+            "/reports/cashflow/export",
+            cashflowExportOptions,
+            exportCashflowReportController,
         );
         writeRoutes.get(
             "/reports/export",

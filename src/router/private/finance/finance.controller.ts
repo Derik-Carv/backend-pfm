@@ -397,6 +397,33 @@ export async function agingReportController(
     }
 }
 
+export async function exportCashflowReportController(
+    request: FastifyRequest<{ Querystring: z.infer<typeof cashflowQuerySchema> }>,
+    reply: FastifyReply,
+) {
+    try {
+        const xlsx = await usecase.exportCashflowXlsx(
+            getTenantContext(request),
+            request.query,
+        );
+        return reply
+            .status(200)
+            .header(
+                "Content-Type",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            .header(
+                "Content-Disposition",
+                `attachment; filename="fluxo-de-caixa-${request.query.from}-a-${request.query.to}.xlsx"`,
+            )
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Cache-Control", "private, no-store")
+            .send(xlsx);
+    } catch (err) {
+        return handleFinanceError(err, request, reply);
+    }
+}
+
 export async function exportReportController(
     request: FastifyRequest<{ Querystring: z.infer<typeof exportReportQuerySchema> }>,
     reply: FastifyReply,

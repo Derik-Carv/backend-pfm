@@ -327,6 +327,25 @@ export const exportReportOptions = {
     },
 };
 
+export const cashflowExportOptions = {
+    config: {
+        rateLimit: rateLimitProfiles.sensitive,
+    },
+    schema: {
+        tags: ["Finance"],
+        summary: "Exportar Fluxo de Caixa (Tesouraria & DFC CPC 03) em Excel (.xlsx) estilizado",
+        querystring: cashflowQuerySchema,
+        response: {
+            400: errorResponseSchema,
+            401: errorResponseSchema,
+            403: errorResponseSchema,
+            404: errorResponseSchema,
+            429: errorResponseSchema,
+            500: errorResponseSchema,
+        },
+    },
+};
+
 export const downloadImportTemplateOptions = {
     schema: {
         tags: ["Finance"],

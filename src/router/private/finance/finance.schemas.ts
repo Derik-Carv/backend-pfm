@@ -567,13 +567,57 @@ export const settlementMutationResponseSchema = z.object({
 });
 
 // ---------------- Reports & Export ----------------
+export const cashflowGranularitySchema = z.enum(["daily", "weekly", "monthly"]);
+export const cashflowModeSchema = z.enum(["combined", "realized", "projected"]);
+
 export const cashflowQuerySchema = z.object({
     from: isoDateSchema,
     to: isoDateSchema,
+    granularity: cashflowGranularitySchema.optional(),
+    mode: cashflowModeSchema.optional(),
+    accountId: z.string().uuid().optional(),
+    costCenterId: z.string().uuid().optional(),
+    includeOverduePrior: z
+        .enum(["true", "false"])
+        .transform((v) => v === "true")
+        .optional(),
     excludeIntercompany: z
         .enum(["true", "false"])
         .transform((v) => v === "true")
         .optional(),
+});
+
+const cashflowDrilldownItemSchema = z.object({
+    id: z.string(),
+    source: z.enum(["settlement", "reversal", "entry"]),
+    entryType: entryTypeEnum,
+    date: z.string(),
+    description: z.string(),
+    counterpartyName: z.string().nullable(),
+    categoryCode: z.string().nullable(),
+    categoryName: z.string().nullable(),
+    accountName: z.string().nullable(),
+    amountCents: z.number().int(),
+    status: z.string(),
+});
+
+const cashflowDfcCategorySchema = z.object({
+    categoryId: z.string(),
+    categoryCode: z.string().nullable(),
+    categoryName: z.string(),
+    entryType: entryTypeEnum,
+    realizedCents: z.number().int(),
+    projectedCents: z.number().int(),
+    totalCents: z.number().int(),
+});
+
+const cashflowDfcActivitySchema = z.object({
+    activity: z.enum(["operating", "investing", "financing"]),
+    label: z.string(),
+    realizedCents: z.number().int(),
+    projectedCents: z.number().int(),
+    totalCents: z.number().int(),
+    categories: z.array(cashflowDfcCategorySchema),
 });
 
 export const cashflowResponseSchema = z.object({
@@ -582,8 +626,22 @@ export const cashflowResponseSchema = z.object({
         from: z.string(),
         to: z.string(),
     }),
+    granularity: cashflowGranularitySchema,
+    mode: cashflowModeSchema,
+    filters: z.object({
+        accountId: z.string().uuid().nullable(),
+        costCenterId: z.string().uuid().nullable(),
+        includeOverduePrior: z.boolean(),
+        excludeIntercompany: z.boolean(),
+    }),
     summary: z.object({
         currentAccountsBalanceCents: z.number().int(),
+        openingBalanceCents: z.number().int(),
+        closingBalanceCents: z.number().int(),
+        lowestBalanceCents: z.number().int(),
+        lowestBalanceDate: z.string().nullable(),
+        firstNegativeDate: z.string().nullable(),
+        negativePeriodsCount: z.number().int(),
         realizedInflowCents: z.number().int(),
         realizedOutflowCents: z.number().int(),
         realizedNetCents: z.number().int(),
@@ -592,17 +650,34 @@ export const cashflowResponseSchema = z.object({
         projectedNetCents: z.number().int(),
         overdueReceivablePriorCents: z.number().int(),
         overduePayablePriorCents: z.number().int(),
+        operatingNetCents: z.number().int(),
+        investingNetCents: z.number().int(),
+        financingNetCents: z.number().int(),
+        reversalsTotalCents: z.number().int(),
+        gatewayFeesTotalCents: z.number().int(),
     }),
     series: z.array(
         z.object({
             date: z.string(),
+            label: z.string(),
+            periodStart: z.string(),
+            periodEnd: z.string(),
+            openingBalanceCents: z.number().int(),
             realizedInflowCents: z.number().int(),
             realizedOutflowCents: z.number().int(),
             projectedInflowCents: z.number().int(),
             projectedOutflowCents: z.number().int(),
+            reversalAdjustmentCents: z.number().int(),
+            gatewayFeeCents: z.number().int(),
             netCents: z.number().int(),
+            closingBalanceCents: z.number().int(),
+            itemsCount: z.number().int(),
+            items: z.array(cashflowDrilldownItemSchema),
         }),
     ),
+    dfc: z.object({
+        activities: z.array(cashflowDfcActivitySchema),
+    }),
 });
 
 export const agingQuerySchema = z.object({

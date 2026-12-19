@@ -31,7 +31,7 @@ function crc32(buffer: Buffer): number {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
-type ZipEntry = {
+export type ZipEntry = {
     name: string;
     data: Buffer;
 };
@@ -39,7 +39,7 @@ type ZipEntry = {
 /**
  * Empacota entradas XML OOXML preservando nomes exatos (ex.: [Content_Types].xml).
  */
-function buildOoxmlZipBuffer(entries: ZipEntry[]): Buffer {
+export function buildOoxmlZipBuffer(entries: ZipEntry[]): Buffer {
     const localChunks: Buffer[] = [];
     const centralChunks: Buffer[] = [];
     let offset = 0;
@@ -115,7 +115,7 @@ function buildOoxmlZipBuffer(entries: ZipEntry[]): Buffer {
     return Buffer.concat([...localChunks, ...centralChunks, eocd]);
 }
 
-function escapeXmlText(value: string): string {
+export function escapeXmlText(value: string): string {
     return value
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
@@ -141,7 +141,7 @@ function decodeXmlEntities(value: string): string {
         .replace(/&amp;/g, "&");
 }
 
-function colIndexToLetters(indexZeroBased: number): string {
+export function colIndexToLetters(indexZeroBased: number): string {
     let n = indexZeroBased + 1;
     let out = "";
     while (n > 0) {

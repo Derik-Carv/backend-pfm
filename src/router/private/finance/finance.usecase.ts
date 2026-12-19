@@ -5,6 +5,7 @@ import {
     FinanceRepository,
     todayIsoUtc,
 } from "@/database/tables/finance/finance.repository";
+import { buildCashflowXlsx } from "@/lib/finance/cashflowXlsx";
 import { buildCsv } from "@/lib/finance/csv";
 import { ensureDefaultFinancialCategories } from "@/lib/finance/defaultCategories";
 import { extractIdempotencyKey } from "@/lib/finance/idempotency";
@@ -568,12 +569,26 @@ export class FinanceUseCase {
     // ---------------- Reports ----------------
     async getCashflowReport(
         tenant: TenantRequestContext,
-        query: { from: string; to: string; excludeIntercompany?: boolean },
+        query: {
+            from: string;
+            to: string;
+            granularity?: "daily" | "weekly" | "monthly";
+            mode?: "combined" | "realized" | "projected";
+            accountId?: string;
+            costCenterId?: string;
+            includeOverduePrior?: boolean;
+            excludeIntercompany?: boolean;
+        },
     ) {
         const report = await this.repo.getCashflowReport({
             companyIds: tenant.accessibleCompanyIds,
             from: query.from,
             to: query.to,
+            granularity: query.granularity,
+            mode: query.mode,
+            accountId: query.accountId,
+            costCenterId: query.costCenterId,
+            includeOverduePrior: query.includeOverduePrior,
             excludeIntercompany:
                 query.excludeIntercompany ?? tenant.isConsolidated,
         });
@@ -581,6 +596,35 @@ export class FinanceUseCase {
             message: "Fluxo de caixa calculado com sucesso",
             ...report,
         };
+    }
+
+    async exportCashflowXlsx(
+        tenant: TenantRequestContext,
+        query: {
+            from: string;
+            to: string;
+            granularity?: "daily" | "weekly" | "monthly";
+            mode?: "combined" | "realized" | "projected";
+            accountId?: string;
+            costCenterId?: string;
+            includeOverduePrior?: boolean;
+            excludeIntercompany?: boolean;
+        },
+    ): Promise<Buffer> {
+        const report = await this.repo.getCashflowReport({
+            companyIds: tenant.accessibleCompanyIds,
+            from: query.from,
+            to: query.to,
+            granularity: query.granularity,
+            mode: query.mode,
+            accountId: query.accountId,
+            costCenterId: query.costCenterId,
+            includeOverduePrior: query.includeOverduePrior,
+            excludeIntercompany:
+                query.excludeIntercompany ?? tenant.isConsolidated,
+        });
+
+        return buildCashflowXlsx(report);
     }
 
     async getAgingReport(

@@ -22,7 +22,10 @@ import {
 import {
     addMonthsIsoDateWithFixedDay,
 } from "@/database/tables/finance/finance.repository";
+import { buildCashflowXlsx, sanitizeSpreadsheetText } from "@/lib/finance/cashflowXlsx";
 import { buildCsv, sanitizeCsvCell } from "@/lib/finance/csv";
+import { extractCsvFromXlsxBuffer, isXlsxBuffer } from "@/lib/finance/xlsxImport";
+import { inflateRawSync } from "node:zlib";
 import {
     extractIdempotencyKey,
     hashIdempotencyPayload,
@@ -1527,5 +1530,349 @@ describe("Finance Module Phase 1 Integration (PostgreSQL + Fastify)", () => {
             (s) => s.date === "2026-12-21",
         );
         expect(day21?.realizedInflowCents ?? 0).toBe(0);
+    });
+
+    it("computes treasury cashflow v2 (opening/closing chain, rupture detection, weekly/monthly, account filter, DFC CPC 03, CSV export)", async () => {
+        const catsRes = await app.inject({
+            method: "GET",
+            url: "/finance/categories",
+            remoteAddress: "198.51.100.240",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(catsRes.statusCode).toBe(200);
+        const catId = catsRes.json().categories[0].id as string;
+
+        // Create an isolated bank account with R$ 1.000,00 initial balance
+        const accRes = await app.inject({
+            method: "POST",
+            url: "/finance/accounts",
+            remoteAddress: "198.51.100.241",
+            headers: { authorization: `Bearer ${financeToken}` },
+            payload: {
+                name: `Conta Tesouraria V2 ${suffix}`,
+                type: "checking",
+                initialBalanceCents: 100000,
+                initialBalanceDate: "2027-01-01",
+            },
+        });
+        expect(accRes.statusCode).toBe(201);
+        const treasuryAccId = accRes.json().account.id as string;
+
+        // Create payable on 2027-04-05 of R$ 2.500,00 (causes negative cash rupture on isolated account)
+        const payRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries",
+            remoteAddress: "198.51.100.242",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `cfv2-pay-${suffix}`,
+            },
+            payload: {
+                entryType: "payable",
+                description: `Despesa Ruptura V2 ${suffix}`,
+                clientId: clientAId,
+                categoryId: catId,
+                competenceDate: "2027-04-05",
+                issueDate: "2027-04-05",
+                dueDate: "2027-04-05",
+                originalAmountCents: 250000,
+            },
+        });
+        expect(payRes.statusCode).toBe(201);
+
+        // Create receivable on 2027-04-12 of R$ 3.000,00 (recovers cash balance)
+        const recRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries",
+            remoteAddress: "198.51.100.243",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `cfv2-rec-${suffix}`,
+            },
+            payload: {
+                entryType: "receivable",
+                description: `Receita Recuperacao V2 ${suffix}`,
+                clientId: clientAId,
+                categoryId: catId,
+                competenceDate: "2027-04-12",
+                issueDate: "2027-04-12",
+                dueDate: "2027-04-12",
+                originalAmountCents: 300000,
+            },
+        });
+        expect(recRes.statusCode).toBe(201);
+
+        // Realized settlement on 2027-04-02 (+R$ 500,00) into isolated account
+        const realizedEntryRes = await app.inject({
+            method: "POST",
+            url: "/finance/entries",
+            remoteAddress: "198.51.100.244",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `cfv2-real-e-${suffix}`,
+            },
+            payload: {
+                entryType: "receivable",
+                description: `Recebimento Realizado V2 ${suffix}`,
+                clientId: clientAId,
+                categoryId: catId,
+                competenceDate: "2027-04-02",
+                issueDate: "2027-04-02",
+                dueDate: "2027-04-02",
+                originalAmountCents: 50000,
+            },
+        });
+        expect(realizedEntryRes.statusCode).toBe(201);
+        const realizedEntryId = realizedEntryRes.json().entries[0].id as string;
+
+        const settleRes = await app.inject({
+            method: "POST",
+            url: `/finance/entries/${realizedEntryId}/settle`,
+            remoteAddress: "198.51.100.245",
+            headers: {
+                authorization: `Bearer ${financeToken}`,
+                "idempotency-key": `cfv2-real-s-${suffix}`,
+            },
+            payload: {
+                accountId: treasuryAccId,
+                paymentMethod: "pix",
+                settledAt: "2027-04-02T15:00:00.000Z",
+                principalCents: 50000,
+            },
+        });
+        expect(settleRes.statusCode).toBe(201);
+
+        // 1) Daily combined scoped to isolated account
+        const cfDaily = await app.inject({
+            method: "GET",
+            url: `/finance/reports/cashflow?from=2027-04-01&to=2027-04-30&granularity=daily&mode=combined&accountId=${treasuryAccId}`,
+            remoteAddress: "198.51.100.246",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(cfDaily.statusCode).toBe(200);
+        const dailyJson = cfDaily.json();
+        // Account started at 100000; settlement +50000 happened on 2027-04-02 (>= 2027-04-01),
+        // so openingBalance at 2027-04-01 must roll back to 100000!
+        expect(dailyJson.summary.openingBalanceCents).toBe(100000);
+        expect(dailyJson.granularity).toBe("daily");
+        expect(dailyJson.mode).toBe("combined");
+
+        // Verify opening + net === closing chain across every period row
+        let expectedOpening = dailyJson.summary.openingBalanceCents as number;
+        for (const row of dailyJson.series as Array<{
+            openingBalanceCents: number;
+            netCents: number;
+            closingBalanceCents: number;
+            itemsCount: number;
+            items: unknown[];
+        }>) {
+            expect(row.openingBalanceCents).toBe(expectedOpening);
+            expect(row.openingBalanceCents + row.netCents).toBe(row.closingBalanceCents);
+            expect(row.itemsCount).toBe(row.items.length);
+            expectedOpening = row.closingBalanceCents;
+        }
+        expect(dailyJson.summary.closingBalanceCents).toBe(expectedOpening);
+        expect(dailyJson.summary.firstNegativeDate).not.toBeNull();
+        expect(dailyJson.summary.lowestBalanceCents).toBeLessThan(0);
+        expect(dailyJson.summary.negativePeriodsCount).toBeGreaterThanOrEqual(1);
+
+        // 2) Weekly & monthly granularity + realized mode
+        const cfWeekly = await app.inject({
+            method: "GET",
+            url: `/finance/reports/cashflow?from=2027-04-01&to=2027-06-30&granularity=weekly&mode=realized&accountId=${treasuryAccId}`,
+            remoteAddress: "198.51.100.247",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(cfWeekly.statusCode).toBe(200);
+        const weeklyJson = cfWeekly.json();
+        expect(weeklyJson.granularity).toBe("weekly");
+        expect(weeklyJson.summary.projectedInflowCents).toBe(0);
+        expect(weeklyJson.summary.projectedOutflowCents).toBe(0);
+        expect(weeklyJson.summary.realizedInflowCents).toBe(50000);
+        expect(weeklyJson.summary.closingBalanceCents).toBe(150000);
+        expect(weeklyJson.dfc.activities.length).toBe(3);
+
+        // 3) Cross-tenant accountId guard must return 404
+        const cfOtherAcc = await app.inject({
+            method: "GET",
+            url: "/finance/reports/cashflow?from=2027-04-01&to=2027-04-30&accountId=0194851b-55c1-7000-8000-999999999999",
+            remoteAddress: "198.51.100.248",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(cfOtherAcc.statusCode).toBe(404);
+
+        // 4) Excel (.xlsx) Export endpoint headers, structure, colored headers & content
+        const xlsxRes = await app.inject({
+            method: "GET",
+            url: `/finance/reports/cashflow/export?from=2027-04-01&to=2027-04-30&granularity=monthly&accountId=${treasuryAccId}`,
+            remoteAddress: "198.51.100.249",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(xlsxRes.statusCode).toBe(200);
+        expect(xlsxRes.headers["cache-control"]).toBe("private, no-store");
+        expect(xlsxRes.headers["x-content-type-options"]).toBe("nosniff");
+        expect(xlsxRes.headers["content-type"]).toContain(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        );
+        expect(String(xlsxRes.headers["content-disposition"] ?? "")).toContain(".xlsx");
+        expect(isXlsxBuffer(xlsxRes.rawPayload)).toBe(true);
+
+        const extractedSheet1 = extractCsvFromXlsxBuffer(xlsxRes.rawPayload);
+        expect(extractedSheet1).toContain("Saldo Final Acumulado");
+        expect(extractedSheet1).toContain("Abr/2027");
+
+        // Verify 3 worksheets and colored header fills exist inside ZIP package
+        const rawBuf = xlsxRes.rawPayload;
+        const zipEntries = new Map<string, string>();
+        let cursor = 0;
+        while (cursor + 30 <= rawBuf.length && rawBuf.readUInt32LE(cursor) === 0x04034b50) {
+            const method = rawBuf.readUInt16LE(cursor + 8);
+            const compSize = rawBuf.readUInt32LE(cursor + 18);
+            const nameLen = rawBuf.readUInt16LE(cursor + 26);
+            const extraLen = rawBuf.readUInt16LE(cursor + 28);
+            const entryName = rawBuf.subarray(cursor + 30, cursor + 30 + nameLen).toString("utf8");
+            const dataStart = cursor + 30 + nameLen + extraLen;
+            const compData = rawBuf.subarray(dataStart, dataStart + compSize);
+            const rawData = method === 8 ? inflateRawSync(compData) : compData;
+            zipEntries.set(entryName, rawData.toString("utf8"));
+            cursor = dataStart + compSize;
+        }
+        expect(zipEntries.has("xl/worksheets/sheet1.xml")).toBe(true);
+        expect(zipEntries.has("xl/worksheets/sheet2.xml")).toBe(true);
+        expect(zipEntries.has("xl/worksheets/sheet3.xml")).toBe(true);
+        const stylesXml = zipEntries.get("xl/styles.xml") ?? "";
+        expect(stylesXml).toContain("FF15803D");
+        expect(stylesXml).toContain("FFB91C1C");
+        expect(stylesXml).toContain("FF1D4ED8");
+
+        // 5) RBAC: observer and colaborator cannot export financial XLSX workbooks (403)
+        const observerExportRes = await app.inject({
+            method: "GET",
+            url: `/finance/reports/cashflow/export?from=2027-04-01&to=2027-04-30&granularity=monthly&accountId=${treasuryAccId}`,
+            remoteAddress: "198.51.100.250",
+            headers: { authorization: `Bearer ${observerToken}` },
+        });
+        expect(observerExportRes.statusCode).toBe(403);
+
+        const colabExportRes = await app.inject({
+            method: "GET",
+            url: `/finance/reports/cashflow/export?from=2027-04-01&to=2027-04-30&granularity=monthly&accountId=${treasuryAccId}`,
+            remoteAddress: "198.51.100.251",
+            headers: { authorization: `Bearer ${colabToken}` },
+        });
+        expect(colabExportRes.statusCode).toBe(403);
+
+        // 6) Validation: inverted range (from > to) and > 366 days return 400
+        const invertedRes = await app.inject({
+            method: "GET",
+            url: "/finance/reports/cashflow/export?from=2027-05-01&to=2027-04-01",
+            remoteAddress: "198.51.100.252",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(invertedRes.statusCode).toBe(400);
+
+        const tooWideRes = await app.inject({
+            method: "GET",
+            url: "/finance/reports/cashflow/export?from=2026-01-01&to=2028-01-01",
+            remoteAddress: "198.51.100.253",
+            headers: { authorization: `Bearer ${financeToken}` },
+        });
+        expect(tooWideRes.statusCode).toBe(400);
+
+        // 7) Adversarial formula-injection & XML-escaping hardening inside cashflowXlsx
+        expect(sanitizeSpreadsheetText('  =HYPERLINK("http://evil.test","click")')).toBe(
+            '\'  =HYPERLINK("http://evil.test","click")',
+        );
+        expect(sanitizeSpreadsheetText("\t+1+1")).toBe("'\t+1+1");
+        expect(sanitizeSpreadsheetText("@SUM(1+1)")).toBe("'@SUM(1+1)");
+        expect(sanitizeSpreadsheetText("-2+3")).toBe("'-2+3");
+        expect(sanitizeSpreadsheetText("safe\x00text\x7Fok")).toBe("safetextok");
+
+        const maliciousBuf = buildCashflowXlsx({
+            period: { from: "2027-04-01", to: "2027-04-30" },
+            granularity: "monthly",
+            mode: "combined",
+            filters: {
+                accountId: null,
+                costCenterId: null,
+                includeOverduePrior: false,
+                excludeIntercompany: false,
+            },
+            summary: {
+                currentAccountsBalanceCents: 10000,
+                openingBalanceCents: 10000,
+                closingBalanceCents: 10000,
+                lowestBalanceCents: 10000,
+                lowestBalanceDate: "2027-04-01",
+                firstNegativeDate: null,
+                negativePeriodsCount: 0,
+                realizedInflowCents: 0,
+                realizedOutflowCents: 0,
+                realizedNetCents: 0,
+                projectedInflowCents: 0,
+                projectedOutflowCents: 0,
+                projectedNetCents: 0,
+                overdueReceivablePriorCents: 0,
+                overduePayablePriorCents: 0,
+                operatingNetCents: 0,
+                investingNetCents: 0,
+                financingNetCents: 0,
+                reversalsTotalCents: 0,
+                gatewayFeesTotalCents: 0,
+            },
+            series: [
+                {
+                    date: "2027-04",
+                    label: "Abr/2027",
+                    periodStart: "2027-04-01",
+                    periodEnd: "2027-04-30",
+                    openingBalanceCents: 10000,
+                    realizedInflowCents: 0,
+                    realizedOutflowCents: 0,
+                    projectedInflowCents: 0,
+                    projectedOutflowCents: 0,
+                    reversalAdjustmentCents: 0,
+                    gatewayFeeCents: 0,
+                    netCents: 0,
+                    closingBalanceCents: 10000,
+                    itemsCount: 1,
+                    items: [
+                        {
+                            id: "adv-1",
+                            source: "entry",
+                            entryType: "payable",
+                            date: "2027-04-10",
+                            description: '  =HYPERLINK("http://evil.test","click")',
+                            counterpartyName: '<script>alert(1)</script> & "quotes"',
+                            categoryCode: "@SUM(1+1)",
+                            categoryName: "-2+3",
+                            accountName: "\t+1+1",
+                            amountCents: -1000,
+                            status: "pending",
+                        },
+                    ],
+                },
+            ],
+            dfc: { activities: [] },
+        });
+        expect(isXlsxBuffer(maliciousBuf)).toBe(true);
+        let sheet3Xml = "";
+        let mCursor = 0;
+        while (mCursor + 30 <= maliciousBuf.length && maliciousBuf.readUInt32LE(mCursor) === 0x04034b50) {
+            const method = maliciousBuf.readUInt16LE(mCursor + 8);
+            const compSize = maliciousBuf.readUInt32LE(mCursor + 18);
+            const nameLen = maliciousBuf.readUInt16LE(mCursor + 26);
+            const extraLen = maliciousBuf.readUInt16LE(mCursor + 28);
+            const entryName = maliciousBuf.subarray(mCursor + 30, mCursor + 30 + nameLen).toString("utf8");
+            const dataStart = mCursor + 30 + nameLen + extraLen;
+            const compData = maliciousBuf.subarray(dataStart, dataStart + compSize);
+            if (entryName === "xl/worksheets/sheet3.xml") {
+                sheet3Xml = (method === 8 ? inflateRawSync(compData) : compData).toString("utf8");
+            }
+            mCursor = dataStart + compSize;
+        }
+        expect(sheet3Xml).toContain("&apos;  =HYPERLINK");
+        expect(sheet3Xml).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot;");
+        expect(sheet3Xml).not.toContain("<script>");
     });
 });
